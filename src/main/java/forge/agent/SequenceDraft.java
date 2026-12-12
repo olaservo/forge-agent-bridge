@@ -1,19 +1,26 @@
 package forge.agent;
 
 import java.io.File;
+import java.lang.reflect.Field;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Deque;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
+import forge.card.ColorSet;
+import forge.card.MagicColor;
 import forge.deck.DeckSection;
 import forge.gamemodes.limited.BoosterDraft;
 import forge.gamemodes.limited.CustomLimited;
+import forge.gamemodes.limited.DeckColors;
 import forge.gamemodes.limited.DraftPack;
 import forge.gamemodes.limited.IBoosterDraft;
 import forge.gamemodes.limited.LimitedPlayer;
+import forge.gamemodes.limited.LimitedPlayerAI;
 import forge.gamemodes.limited.LimitedPoolType;
 import forge.item.PaperCard;
 import forge.item.PaperCardPredicates;
@@ -109,6 +116,8 @@ final class SequenceDraft extends BoosterDraft {
     private final String productName;
     private final Deque<DraftPack> packs = new ArrayDeque<>();
     private final int packCount;
+    /** The colours each AI seat drafted for after its last pick that was not a burn. */
+    private final Map<LimitedPlayer, List<Byte>> keptColors = new IdentityHashMap<>();
 
     /**
      * @param cards the cards in the order they are dealt, so already shuffled. Whole packs are dealt from the
@@ -268,6 +277,9 @@ final class SequenceDraft extends BoosterDraft {
             // Out of the pool now and not when the draft ends: a host can read a finished draft's pools
             // before Forge has called postDraftActions.
             player.getDeck().get(DeckSection.Sideboard).remove(player.getLastPick());
+            forgetColorsOfTheBurn(player);
+        } else {
+            rememberColors(player);
         }
         if (taken >= variant.steps()) {
             // Nobody drafts the rest. The host does not pass an empty pack, and the round ends.
@@ -277,4 +289,49 @@ final class SequenceDraft extends BoosterDraft {
         return variant.first(taken) == variant.first(taken - 1);
     }
 
+    /**
+     * Forge's AI adds the colours of the card it picks to the colours it drafts for, and builds its deck in them
+     * (LimitedPlayerAI.chooseCard, buildDeck). It picks before this class can say the pick is a burn, so after a
+     * burn its colours go back to what they were after its last kept card.
+     */
+    private void forgetColorsOfTheBurn(final LimitedPlayer player) {
+        final DeckColors colors = colorsOf(player);
+        if (colors != null) {
+            colors.setColorsByList(keptColors.getOrDefault(player, List.of()));
+        }
+    }
+
+    private void rememberColors(final LimitedPlayer player) {
+        final ColorSet chosen = chosenColors(player);
+        if (chosen == null) {
+            return;
+        }
+        final List<Byte> list = new ArrayList<>();
+        for (final byte color : MagicColor.WUBRG) {
+            if (chosen.hasAnyColor(color)) {
+                list.add(color);
+            }
+        }
+        keptColors.put(player, list);
+    }
+
+    /** The colours Forge's AI in a seat drafts for, or null for a player's seat. */
+    static ColorSet chosenColors(final LimitedPlayer player) {
+        final DeckColors colors = colorsOf(player);
+        return colors == null ? null : colors.getChosenColors();
+    }
+
+    /** The field is protected and Forge has no getter for it. Null when the seat is no AI or Forge has changed. */
+    private static DeckColors colorsOf(final LimitedPlayer player) {
+        if (!(player instanceof LimitedPlayerAI)) {
+            return null;
+        }
+        try {
+            final Field field = LimitedPlayerAI.class.getDeclaredField("deckCols");
+            field.setAccessible(true);
+            return (DeckColors) field.get(player);
+        } catch (final ReflectiveOperationException | RuntimeException e) {
+            return null;
+        }
+    }
 }

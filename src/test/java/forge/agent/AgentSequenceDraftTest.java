@@ -12,6 +12,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 
 import org.testng.annotations.AfterMethod;
 import org.testng.annotations.BeforeClass;
@@ -52,6 +53,16 @@ public class AgentSequenceDraftTest {
     private final List<AgentBridge> bridges = new ArrayList<>();
 
     /** One pack as a seat was sent it. */
+    /**
+     * A pack's steps as the formats define them, written out apart from SequenceDraft's own table: s is a card kept
+     * by the seat that starts the pack, o one kept by the other seat, and x one the other seat burns.
+     */
+    private static final Map<SequenceDraft.Variant, String> STEPS = Map.of(
+            SequenceDraft.Variant.ROCHESTER, "sososososososos",
+            SequenceDraft.Variant.GLIMPSE, "soos",
+            SequenceDraft.Variant.DOUBLE_ROCHESTER, "soossss",
+            SequenceDraft.Variant.PANCAKE, "sooxxss");
+
     private record Sent(int seat, int packNumber, int packSize, String picked) {
     }
 
@@ -93,6 +104,7 @@ public class AgentSequenceDraftTest {
         final BridgeHttp[] seats = {seat(), seat()};
         openLobby(port, seats, variant.name());
 
+        final String steps = STEPS.get(variant);
         final SequenceDraft draft = SequenceDraft.fromCube(variant, CUBE);
         assertEquals(draft.getNumRounds(), variant.packs);
         lobby.createEvent(EventFormat.BOOSTER_DRAFT);
@@ -118,7 +130,7 @@ public class AgentSequenceDraftTest {
                 final JsonObject answer = seats[i].post("/draft/pick", BridgeHttp.body("card", "0", "at", pack.get("at").getAsString()));
                 assertFalse(answer.has("stale"), "the pick is from the waiting pack: " + answer);
                 sent.add(new Sent(draftSeat[i], packNumber, packSize, card));
-                if (!variant.burns(variant.packSize - packSize)) {
+                if (steps.charAt(variant.packSize - packSize) != 'x') {
                     kept.get(i).add(card);
                 }
                 picked = true;
@@ -132,15 +144,15 @@ public class AgentSequenceDraftTest {
         lobby.getCurrentEvent().setPhase(EventPhase.POOL_DISTRIBUTION);
 
         // Every pack went through its steps in order, starting with the seat whose turn it was to go first.
-        assertEquals(sent.size(), variant.packs * variant.steps(), "picks in the draft");
+        assertEquals(sent.size(), variant.packs * steps.length(), "picks in the draft");
         for (int n = 0; n < sent.size(); n++) {
             final Sent s = sent.get(n);
-            final int pack = n / variant.steps();
-            final int step = n % variant.steps();
+            final int pack = n / steps.length();
+            final int step = n % steps.length();
             final int starter = pack % 2;
             assertEquals(s.packNumber(), pack + 1, "pack number at pick " + n + ": " + s);
             assertEquals(s.packSize(), variant.packSize - step, "cards in the pack at pick " + n + ": " + s);
-            assertEquals(s.seat(), variant.first(step) ? starter : 1 - starter, "the seat at pick " + n + ": " + s);
+            assertEquals(s.seat(), steps.charAt(step) == 's' ? starter : 1 - starter, "the seat at pick " + n + ": " + s);
         }
 
         // Each pool is the cards that seat picked, without the ones it burned.
@@ -160,11 +172,7 @@ public class AgentSequenceDraftTest {
             assertTrue(tagged, "event tags: " + pool.getAsJsonArray("tags"));
             all.addAll(names);
         }
-        int keptPerPack = 0;
-        for (int step = 0; step < variant.steps(); step++) {
-            keptPerPack += variant.burns(step) ? 0 : 1;
-        }
-        assertEquals(all.size(), variant.packs * keptPerPack, "cards drafted by the two seats");
+        assertEquals(all.size(), variant.packs * steps.replace("x", "").length(), "cards drafted by the two seats");
     }
 
     /**

@@ -21,6 +21,8 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
+import forge.card.ColorSet;
+import forge.card.MagicColor;
 import forge.deck.DeckSection;
 import forge.game.Game;
 import forge.game.player.Player;
@@ -30,6 +32,7 @@ import forge.gamemodes.match.LobbySlotType;
 import forge.gamemodes.net.EventFormat;
 import forge.gamemodes.net.server.ServerGameLobby;
 import forge.gamemodes.limited.LimitedPlayer;
+import forge.gamemodes.limited.LimitedPlayerAI;
 import forge.gui.GuiBase;
 import forge.item.PaperCard;
 import forge.item.PaperCardPredicates;
@@ -218,6 +221,15 @@ public class AgentHostedEventTest {
         assertEquals(seat.get("/draft/pool").get("size").getAsInt(), 45);
         for (final LimitedPlayer drafter : lobby.getCurrentEvent().getDraft().getAllPlayers()) {
             assertEquals(drafter.getDeck().get(DeckSection.Sideboard).countAll(), 45, "the pool of " + drafter.getName() + " has no burned card");
+            // Forge's AI takes on the colours of a card as it picks it. A burn's colours are taken back.
+            final ColorSet colors = SequenceDraft.chosenColors(drafter);
+            assertEquals(colors != null, drafter instanceof LimitedPlayerAI, "the colours of an AI seat can be read");
+            for (final byte color : MagicColor.WUBRG) {
+                if (colors != null && colors.hasAnyColor(color)) {
+                    assertTrue(drafter.getDeck().get(DeckSection.Sideboard).countAll(c -> c.getRules().getDeckbuildingColors().hasAnyColor(color)) > 0,
+                            "the AI drafts for a colour it kept a card of: " + MagicColor.toLongString(color));
+                }
+            }
         }
         AgentGameTest.waitFor("the AI slot has the deck it built", 10_000, () -> lobby.getSlot(1).getDeck() != null);
         int drafted = 0;
