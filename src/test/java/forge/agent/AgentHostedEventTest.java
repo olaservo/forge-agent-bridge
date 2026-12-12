@@ -178,6 +178,33 @@ public class AgentHostedEventTest {
                 () -> chat(drops).contains("The draft event of this lobby is over"));
     }
 
+    /** The host waits for the thread that sends the pools to leave Forge's draft host. */
+    @Test
+    public void theHostSeesAThreadInsideAClass() throws Exception {
+        final class Sender {
+            final java.util.concurrent.CountDownLatch in = new java.util.concurrent.CountDownLatch(1);
+            final java.util.concurrent.CountDownLatch out = new java.util.concurrent.CountDownLatch(1);
+
+            void send() {
+                in.countDown();
+                try {
+                    out.await();
+                } catch (final InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        }
+        final Sender sender = new Sender();
+        assertFalse(MatchHost.threadInside(Sender.class));
+        final Thread thread = new Thread(sender::send);
+        thread.start();
+        assertTrue(sender.in.await(10, TimeUnit.SECONDS));
+        assertTrue(MatchHost.threadInside(Sender.class), "a thread is in the class's method");
+        sender.out.countDown();
+        thread.join(10_000);
+        assertFalse(MatchHost.threadInside(Sender.class), "the thread has left");
+    }
+
     /** A card that asks its drafter something while the draft runs: the host declines a yes or no. */
     @Test
     public void aQuestionWhileTheEventRunsIsAnsweredByTheHost() {

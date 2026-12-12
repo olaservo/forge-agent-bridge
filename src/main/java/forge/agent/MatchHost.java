@@ -73,8 +73,8 @@ public final class MatchHost {
     /** The connection in each slot that has been told of the event and the AI seats, by the address it comes from. */
     private final Map<Integer, SocketAddress> told = new HashMap<>();
     private final Set<Integer> deckless = new HashSet<>();
-    /** Slots that read as a player's with no client connected, at the last look. */
-    private final Set<Integer> absent = new HashSet<>();
+    /** Slots that read as a player's with no client connected, and at how many looks in a row. */
+    private final Map<Integer, Integer> absent = new HashMap<>();
     private ServerGameLobby lobby;
     private volatile boolean stopped;
     /** True once the event's pools are with the seats. From then on a match is between the seats still in the lobby. */
@@ -447,11 +447,14 @@ public final class MatchHost {
     }
 
     /**
-     * Opens the slot of a player who has no connection, seen at two looks in a row: a slot reads REMOTE a moment
-     * before Forge maps a joining client to it. A player who lost the connection during the draft and was not
-     * back when it ended is one. Forge picked for them, kept their slot and sent their pool to nobody, so the
-     * others would be left waiting on it. Forge has no lock to share for this, so a player who comes back
-     * between the look and the command keeps the slot.
+     * Opens the slot of a player who has no connection. A player who lost the connection during the draft and
+     * was not back when it ended is one. Forge picked for them, kept their slot and sent their pool to nobody,
+     * so the others would be left waiting on it.
+     *
+     * <p>It takes three looks in a row, since Forge shares no lock for this. The first only notes the slot: a
+     * slot reads REMOTE a moment before Forge maps a joining client to it. The second asks Forge to drop the
+     * record it keeps of the lost client, and either that or the player's login takes the record, never both.
+     * The third opens a slot Forge had no record for, by when a login that took the record has its client mapped.
      *
      * @param draftEnd true for the look at the end of the draft, for the chat line
      */
@@ -462,21 +465,43 @@ public final class MatchHost {
                 absent.remove(i);
                 continue;
             }
-            if (absent.add(i)) {
+            final int looks = absent.merge(i, 1, Integer::sum);
+            if (looks == 1) {
                 continue;
             }
-            absent.remove(i);
             final String name = slot.getName();
-            // Forge keeps the lost client under its name and gives a login with that name the old slot
-            // back, whoever holds the slot by then. Its /skipreconnect drops that record and opens the slot.
-            server.handleCommand("/skipreconnect " + name);
-            if (lobby.getSlot(i).getType() == LobbySlotType.REMOTE && server.getClientBySlotIndex(i) == null) {
+            if (looks == 2) {
+                // Forge keeps the lost client under its name and gives a login with that name the old slot
+                // back, whoever holds the slot by then. Its /skipreconnect drops that record and opens the slot.
+                try {
+                    server.handleCommand("/skipreconnect " + name);
+                } catch (final RuntimeException e) {
+                    // Forge finds the record and then takes it, and a login in between leaves it nothing to take.
+                    log(name + " logged in again as the host asked Forge to drop the slot");
+                }
+            } else {
                 lobby.disconnectPlayer(i);
             }
             if (lobby.getSlot(i).getType() != LobbySlotType.REMOTE) {
+                absent.remove(i);
                 say(name + (draftEnd ? " was not connected when the draft ended and has no pool." : " is not connected.") + " The slot is open again.");
             }
         }
+    }
+
+    /**
+     * Whether a thread is running code of the class. Forge's draft host sends the pools after it lets go of its
+     * lock, from the call that made the last pick, and has nothing else to say when they are sent.
+     */
+    static boolean threadInside(final Class<?> type) {
+        for (final StackTraceElement[] stack : Thread.getAllStackTraces().values()) {
+            for (final StackTraceElement frame : stack) {
+                if (frame.getClassName().startsWith(type.getName())) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /**
@@ -540,12 +565,17 @@ public final class MatchHost {
                 return;
             }
             // The draft reads finished before Forge has built the pools (BoosterDraftHost.addFinishDraft). It
-            // builds them holding the draft host's lock and sends them as it lets go, so the lobby changes
-            // below wait for the lock and then a moment for the sends.
+            // builds them holding the draft host's lock and sends them after it lets go, each to whoever is in
+            // the slot by then. The lobby changes below wait for the lock and then for that call to return.
             synchronized (lobby.getDraftHost()) {
                 log("draft finished");
             }
-            Thread.sleep(POLL_MILLIS);
+            while (!stopped && threadInside(BoosterDraftHost.class)) {
+                Thread.sleep(POLL_MILLIS);
+            }
+            if (stopped) {
+                return;
+            }
             // Forge 2.0.16 leaves a finished draft in the phase DRAFTING, and while it reads that a player who
             // leaves keeps the slot for a reconnect that the draft no longer waits for (FServerManager.channelInactive).
             // In the phase a sealed event ends in, a player who leaves frees the slot.
