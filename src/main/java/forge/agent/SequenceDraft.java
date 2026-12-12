@@ -105,16 +105,6 @@ final class SequenceDraft extends BoosterDraft {
             return Character.isLowerCase(steps.charAt(step));
         }
 
-        /** Whether a seat ever picks twice in a row from one pack. */
-        boolean picksInARow() {
-            for (int step = 1; step < steps(); step++) {
-                if (first(step) == first(step - 1)) {
-                    return true;
-                }
-            }
-            return false;
-        }
-
         /** The rules in words, for the host to say in chat. */
         String rules() {
             return title + " draft, " + packs + " packs of " + packSize + " cards, one pack at a time. " + rules

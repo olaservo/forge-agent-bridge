@@ -139,12 +139,12 @@ final class HostEvent {
         if (timer < 0 || grace < 0) {
             throw new IllegalArgumentException("--timer and --grace take 0 or more seconds");
         }
-        if (variant != null && variant.picksInARow() && timer > 0) {
+        if (variant != null && timer > 0) {
             // Forge's pick message names a card and no place in the pack (DraftPickEvent), and Forge sends what follows
-            // a pick outside its lock (BoosterDraftHost). So the late pick can land on a burn in Pancake, and in any of
-            // the three the seat can be shown a pack it no longer holds.
-            throw new IllegalArgumentException("--variant " + variant.option() + " takes no --timer: a seat picks twice in a row from one pack, "
-                    + "and a pick that reaches the host after its clock has picked is taken as the seat's next pick. Only rochester takes a clock");
+            // a pick outside its lock (BoosterDraftHost). The pack comes back to the seat, at once from an AI seat, so
+            // the late pick is taken for a later turn, which in Pancake can be a burn.
+            throw new IllegalArgumentException("--variant takes no --timer: the same pack comes back to a seat, "
+                    + "and a pick that reaches the host after its clock has picked is taken as the seat's next pick from it");
         }
         if (variant != null) {
             if (format != EventFormat.BOOSTER_DRAFT || cube == null || answers.size() > 1) {

@@ -5,6 +5,7 @@ import static org.testng.Assert.assertFalse;
 import static org.testng.Assert.assertNull;
 import static org.testng.Assert.assertTrue;
 
+import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -23,6 +24,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
 import forge.card.ColorSet;
+import io.netty.channel.Channel;
 import forge.card.MagicColor;
 import forge.deck.DeckSection;
 import forge.game.Game;
@@ -32,6 +34,7 @@ import forge.gamemodes.match.HostedMatch;
 import forge.gamemodes.match.LobbySlotType;
 import forge.gamemodes.net.EventFormat;
 import forge.gamemodes.net.server.FServerManager;
+import forge.gamemodes.net.server.RemoteClient;
 import forge.gamemodes.net.server.ServerGameLobby;
 import forge.gamemodes.limited.LimitedPlayer;
 import forge.gamemodes.limited.LimitedPlayerAI;
@@ -258,6 +261,35 @@ public class AgentHostedEventTest {
         AgentGameTest.waitFor("the host ends the match", 30_000, () -> lobby.getHostedMatch() == null);
     }
 
+    /**
+     * A drafter whose connection breaks comes back on a new one, and Forge keeps its client. The host tells it the
+     * rules again, and that the draft is under way.
+     */
+    @Test(timeOut = 300_000)
+    public void aDrafterWhoComesBackIsToldTheRulesAgain() throws Exception {
+        // With a grace period: without one Forge picks the rest of the draft for a seat the moment it is gone.
+        host(2, 1, new HostEvent(EventFormat.BOOSTER_DRAFT, "cube", List.of("Cube Tutor 720"), null, 2, 0, 120, SequenceDraft.Variant.PANCAKE));
+        final BridgeHttp seat = seat();
+        seat.post("/sit", BridgeHttp.body("port", hostPort, "name", "BackBot"));
+        AgentGameTest.waitFor("the seat is told the rules of the draft", 10_000, () -> notice(seat).contains("No deck is needed to ready."));
+        seat.post("/lobby/ready", BridgeHttp.body("ready", true));
+        AgentGameTest.waitFor("the seat has a pack", 60_000, () -> seat.get("/status").getAsJsonObject("draft").get("pickPending").getAsBoolean());
+        assertFalse(notice(seat).contains("under way"), notice(seat));
+
+        final RemoteClient client = FServerManager.getInstance().getClientBySlotIndex(0);
+        final Field channel = RemoteClient.class.getDeclaredField("channel");
+        channel.setAccessible(true);
+        ((Channel) channel.get(client)).close();
+        AgentGameTest.waitFor("the drafter who comes back is told the draft is under way", 60_000, () -> notice(seat).endsWith("It is under way."));
+        assertTrue(FServerManager.getInstance().getClientBySlotIndex(0) == client, "Forge kept the drafter's client");
+        assertTrue(notice(seat).contains("Pancake draft, 18 packs of 11 cards") && notice(seat).contains("burned"), notice(seat));
+    }
+
+    private static String notice(final BridgeHttp seat) throws Exception {
+        final JsonElement notice = seat.get("/status").getAsJsonObject("lobby").getAsJsonObject("event").get("notice");
+        return notice == null || notice.isJsonNull() ? "" : notice.getAsString();
+    }
+
     /** Forge's AI burns in Pancake as a seat does: its pool and the deck it builds are without the cards it burned. */
     @Test(timeOut = 300_000)
     public void theHostsAiBurnsItsCardsInPancake() throws Exception {
@@ -297,8 +329,6 @@ public class AgentHostedEventTest {
         assertEquals(glimpse.answers, List.of("Best of Innistrad"));
         assertEquals(glimpse.pod, 2);
         assertTrue(glimpse.seatsProblem(2) == null && glimpse.seatsProblem(3).contains("two seats"), "a two-player draft has two seats");
-        // Rochester alone takes a clock: no seat picks twice in a row there.
-        assertEquals(HostEvent.fromArgs(new String[] {"--draft", "--cube", "Best of Innistrad", "--variant", "rochester", "--timer", "30"}).timer, 30);
         for (final String[] bad : List.of(
                 new String[] {"--variant", "glimpse"},
                 new String[] {"--draft", "--variant", "glimpse"},
@@ -309,6 +339,7 @@ public class AgentHostedEventTest {
                 new String[] {"--draft", "--cube", "Best of Innistrad", "--variant", "pancake", "--timer", "30"},
                 new String[] {"--draft", "--cube", "Best of Innistrad", "--variant", "glimpse", "--timer", "30"},
                 new String[] {"--draft", "--cube", "Best of Innistrad", "--variant", "double-rochester", "--timer", "30"},
+                new String[] {"--draft", "--cube", "Best of Innistrad", "--variant", "rochester", "--timer", "30"},
                 new String[] {"--draft", "--cube", "Best of Innistrad", "--variant", "grid"})) {
             try {
                 HostEvent.fromArgs(bad);

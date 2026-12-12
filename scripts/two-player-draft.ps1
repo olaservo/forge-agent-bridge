@@ -11,7 +11,6 @@ param(
     [int]$Port = 36743,
     [ValidateSet(1, 3, 5)][int]$Games = 1,
     # Seconds per pick, 0 for no clock
-    [int]$Timer = 0,
     [switch]$Ai
 )
 
@@ -33,7 +32,7 @@ $BridgeJar = (Resolve-Path -LiteralPath $BridgeJar).Path
 $addresses = Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notlike "127.*" -and $_.IPAddress -notlike "169.254.*" } | ForEach-Object { $_.IPAddress }
 Write-Host "Players join at port $Port on: $($addresses -join ', ')"
 
-$hostArgs = @("--port", $Port, "--seats", 2, "--games", $Games, "--draft", "--cube", $Cube, "--variant", $Variant, "--timer", $Timer)
+$hostArgs = @("--port", $Port, "--seats", 2, "--games", $Games, "--draft", "--cube", $Cube, "--variant", $Variant)
 if ($Ai) { $hostArgs += @("--ai", 1) }
 # Forge reads res from the working directory.
 Push-Location $ForgeHome

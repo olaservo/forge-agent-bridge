@@ -1,5 +1,6 @@
 package forge.agent;
 
+import java.net.SocketAddress;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -69,8 +70,8 @@ public final class MatchHost {
     private final HostEvent event;
     private final FServerManager server = FServerManager.getInstance();
     private final Map<Integer, Deck> refused = new HashMap<>();
-    /** The client in each slot that has been told of the event and the AI seats. */
-    private final Map<Integer, RemoteClient> told = new HashMap<>();
+    /** The connection in each slot that has been told of the event and the AI seats, by the address it comes from. */
+    private final Map<Integer, SocketAddress> told = new HashMap<>();
     private final Set<Integer> deckless = new HashSet<>();
     private ServerGameLobby lobby;
     private volatile boolean stopped;
@@ -706,10 +707,12 @@ public final class MatchHost {
     private void tellJoiners() {
         for (int i = 0; (ai > 0 || event != null) && i < lobby.getNumberOfSlots(); i++) {
             final RemoteClient client = server.getClientBySlotIndex(i);
+            final SocketAddress from = client == null ? null : client.getRemoteAddress();
             if (lobby.getSlot(i).getType() != LobbySlotType.REMOTE) {
                 told.remove(i);
-            } else if (client != null && told.put(i, client) != client) {
-                // By client and not by slot: a player can take the slot another left between two looks at it.
+            } else if (from != null && !from.equals(told.put(i, from))) {
+                // By connection and not by slot or client: a player can take the slot another left between two
+                // looks at it, and Forge keeps the client of a drafter who comes back and gives it the new channel.
                 // A slot reads REMOTE a moment before Forge maps its client to it, and until then a message
                 // for the slot reaches nobody.
                 if (event != null && !eventOver) {
