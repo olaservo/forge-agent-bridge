@@ -26,6 +26,7 @@ import com.google.gson.JsonObject;
 import forge.card.ColorSet;
 import io.netty.channel.Channel;
 import forge.card.MagicColor;
+import forge.deck.Deck;
 import forge.deck.DeckSection;
 import forge.game.Game;
 import forge.game.player.Player;
@@ -33,6 +34,7 @@ import forge.game.zone.ZoneType;
 import forge.gamemodes.match.HostedMatch;
 import forge.gamemodes.match.LobbySlotType;
 import forge.gamemodes.net.EventFormat;
+import forge.gamemodes.net.NetworkEvent;
 import forge.gamemodes.net.server.FServerManager;
 import forge.gamemodes.net.server.RemoteClient;
 import forge.gamemodes.net.server.ServerGameLobby;
@@ -231,6 +233,14 @@ public class AgentHostedEventTest {
         AgentGameTest.waitFor("the AI slot has the deck it built", 10_000, () -> lobby.getSlot(1).getDeck() != null);
         assertTrue(lobby.getSlot(1).getDeck().getMain().countAll() >= 40, "the AI's deck is a Limited deck");
         AgentGameTest.waitFor("the host unreadies the seat", 10_000, () -> !lobby.getSlot(0).isReady());
+
+        // A pool Forge sent while its drafter was away is sent again once the drafter is in the slot.
+        final NetworkEvent event = lobby.getCurrentEvent();
+        final Deck pool = new Deck(event.getDraft().getAllPlayers().get(lobby.findSeatForLobbySlot(0)).getDeck(), NetworkEvent.poolNameFor(event));
+        NetworkEvent.setEventTags(pool, event);
+        host.undelivered.put(0, pool);
+        AgentGameTest.waitFor("the host sends the pool a drafter missed", 10_000, () -> chat(seat).contains("DraftBot is back and has the pool from the draft."));
+        assertTrue(host.undelivered.isEmpty());
 
         seat.post("/lobby/deck", BridgeHttp.body("dck", OTHER_DECK));
         seat.post("/lobby/ready", BridgeHttp.body("ready", true));

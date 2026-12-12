@@ -7,6 +7,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 import forge.ai.AiProfileUtil;
 import forge.card.CardEdition;
@@ -27,13 +28,16 @@ import forge.gamemodes.net.EventPhase;
 import forge.gamemodes.net.NetworkEvent;
 import forge.gamemodes.net.draft.BoosterDraftHost;
 import forge.gamemodes.net.event.MessageEvent;
+import forge.gamemodes.net.event.ReceiveEventPoolEvent;
 import forge.gamemodes.net.event.UpdateLobbyPlayerEvent;
 import forge.gamemodes.net.server.FServerManager;
 import forge.gamemodes.net.server.RemoteClient;
 import forge.gamemodes.net.server.ServerGameLobby;
 import forge.gamemodes.quest.QuestController;
 import forge.gui.GuiBase;
+import forge.gui.interfaces.IDraftEventHandler;
 import forge.interfaces.IUpdateable;
+import forge.item.PaperCard;
 import forge.item.PreconDeck;
 import forge.localinstance.properties.ForgeNetPreferences.FNetPref;
 import forge.localinstance.properties.ForgePreferences.FPref;
@@ -75,6 +79,8 @@ public final class MatchHost {
     private final Set<Integer> deckless = new HashSet<>();
     /** Slots that read as a player's with no client connected, and at how many looks in a row. */
     private final Map<Integer, Integer> absent = new HashMap<>();
+    /** The pools of drafters who were not connected when Forge sent them, by slot. Forge hands those to the host. */
+    final Map<Integer, Deck> undelivered = new ConcurrentHashMap<>();
     private ServerGameLobby lobby;
     private volatile boolean stopped;
     /** True once the event's pools are with the seats. From then on a match is between the seats still in the lobby. */
@@ -271,6 +277,10 @@ public final class MatchHost {
                         slot.setDeck(null);
                         slot.setDeckName(null);
                     }
+                    if (slot.getType() == LobbySlotType.OPEN) {
+                        // Nor does the next player get the pool of a drafter who did not come back.
+                        undelivered.remove(i);
+                    }
                 }
                 server.updateLobbyState();
             }
@@ -455,10 +465,9 @@ public final class MatchHost {
      * slot reads REMOTE a moment before Forge maps a joining client to it. The second asks Forge to drop the
      * record it keeps of the lost client, and either that or the player's login takes the record, never both.
      * The third opens a slot Forge had no record for, by when a login that took the record has its client mapped.
-     *
-     * @param draftEnd true for the look at the end of the draft, for the chat line
+     * That last step is not safe against a login in the same instant, which only Forge could make it.
      */
-    private void freeAbsentPlayers(final boolean draftEnd) {
+    private void freeAbsentPlayers() {
         for (int i = 0; i < lobby.getNumberOfSlots(); i++) {
             final LobbySlot slot = lobby.getSlot(i);
             if (slot.getType() != LobbySlotType.REMOTE || server.getClientBySlotIndex(i) != null) {
@@ -470,6 +479,7 @@ public final class MatchHost {
                 continue;
             }
             final String name = slot.getName();
+            final boolean poolless = undelivered.containsKey(i);
             if (looks == 2) {
                 // Forge keeps the lost client under its name and gives a login with that name the old slot
                 // back, whoever holds the slot by then. Its /skipreconnect drops that record and opens the slot.
@@ -484,7 +494,37 @@ public final class MatchHost {
             }
             if (lobby.getSlot(i).getType() != LobbySlotType.REMOTE) {
                 absent.remove(i);
-                say(name + (draftEnd ? " was not connected when the draft ended and has no pool." : " is not connected.") + " The slot is open again.");
+                say(name + (poolless ? " was not connected when the draft ended and has no pool." : " is not connected.") + " The slot is open again.");
+            }
+        }
+    }
+
+    /** Forge sent a pool to a slot nobody was in, which hands it to the host. Its cards say whose it is. */
+    private void poolWentToNobody(final Deck pool) {
+        final NetworkEvent e = lobby.getCurrentEvent();
+        final List<LimitedPlayer> players = e.getDraft().getAllPlayers();
+        for (final EventParticipant p : e.getParticipants()) {
+            final int slot = p.getLobbySlotIndex();
+            if (!p.isAI() && slot >= 0 && !undelivered.containsKey(slot)
+                    && players.get(p.getSeatIndex()).getDeck().getAllCardsInASinglePool().equals(pool.getAllCardsInASinglePool())) {
+                undelivered.put(slot, pool);
+                return;
+            }
+        }
+        log("Forge sent a pool to nobody, and it matches no drafter's picks");
+    }
+
+    /**
+     * Sends a drafter who is back the pool Forge sent while they were away. Forge sends a pool once, and a
+     * player who comes back to a finished draft gets nothing from it (BoosterDraftHost.onSeatReconnected).
+     */
+    private void deliverMissedPools() {
+        for (final Map.Entry<Integer, Deck> missed : undelivered.entrySet()) {
+            final int i = missed.getKey();
+            // Taken out first: if the player is gone again, Forge hands the pool back and it is put in again.
+            if (server.getClientBySlotIndex(i) != null && undelivered.remove(i, missed.getValue())) {
+                server.sendToSlot(i, new ReceiveEventPoolEvent(lobby.getCurrentEvent().getEventId(), missed.getValue()));
+                say(lobby.getSlot(i).getName() + " is back and has the pool from the draft.");
             }
         }
     }
@@ -547,6 +587,24 @@ public final class MatchHost {
         final Map<Integer, Deck> aiDecks = new HashMap<>();
         if (event.isDraft()) {
             final BoosterDraft draft = e.getDraft();
+            server.setDraftHandler(new IDraftEventHandler() {
+                @Override
+                public void draftPackArrived(final int seatIndex, final List<PaperCard> pack, final int packNumber, final int pickNumber, final int timerDurationSeconds) {
+                }
+
+                @Override
+                public void draftSeatPicked(final int seatIndex, final int[] seatQueueDepths) {
+                }
+
+                @Override
+                public void draftAutoPicked(final int seatIndex, final PaperCard card, final int packNumber, final int pickInPack) {
+                }
+
+                @Override
+                public void receiveEventPool(final String eventId, final Deck pool) {
+                    poolWentToNobody(pool);
+                }
+            });
             if (lobby.startDraftEvent() == null) {
                 throw new IllegalStateException("Forge did not start the draft. " + script.problem());
             }
@@ -580,9 +638,11 @@ public final class MatchHost {
             // leaves keeps the slot for a reconnect that the draft no longer waits for (FServerManager.channelInactive).
             // In the phase a sealed event ends in, a player who leaves frees the slot.
             e.setPhase(EventPhase.POOL_DISTRIBUTION);
-            freeAbsentPlayers(true);
+            deliverMissedPools();
+            freeAbsentPlayers();
             Thread.sleep(POLL_MILLIS);
-            freeAbsentPlayers(true);
+            deliverMissedPools();
+            freeAbsentPlayers();
             unreadyPlayers();
             final CardEdition lands = IBoosterDraft.LAND_SET_CODE[0];
             final List<LimitedPlayer> players = draft.getAllPlayers();
@@ -648,7 +708,8 @@ public final class MatchHost {
             if (eventOver && lobby.getHostedMatch() == null) {
                 // A player who dropped as the draft ended, or during a match that is now over, holds a slot
                 // nobody is in, and the next match would wait on it.
-                freeAbsentPlayers(false);
+                deliverMissedPools();
+                freeAbsentPlayers();
             }
             final boolean ready = lobby.getHostedMatch() == null && seatsReady();
             if (played && lobby.getHostedMatch() == null && !ready) {
@@ -688,6 +749,7 @@ public final class MatchHost {
         if (draftHost != null) {
             draftHost.shutdown();
         }
+        server.setDraftHandler(null);
         server.stopServer();
         releaseDialogs();
     }
