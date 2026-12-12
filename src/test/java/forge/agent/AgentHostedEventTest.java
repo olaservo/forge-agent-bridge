@@ -289,6 +289,48 @@ public class AgentHostedEventTest {
         assertEquals(seat.get("/draft/pool").get("size").getAsInt(), 45, "the drafter who came back finishes the draft");
     }
 
+    /**
+     * With no grace Forge picks for a seat the moment it is gone, and the pack goes to the other seat. The seat that
+     * comes back has no pack to pick from, whatever it held when it left.
+     */
+    @Test(timeOut = 300_000)
+    public void aDrafterWhoComesBackAfterForgePickedHasNoPackWaiting() throws Exception {
+        host(2, 0, new HostEvent(EventFormat.BOOSTER_DRAFT, "cube", List.of("Cube Tutor 720"), null, 2, 0, 0, SequenceDraft.Variant.PANCAKE));
+        final BridgeHttp[] seats = {seat(), seat()};
+        for (int i = 0; i < 2; i++) {
+            seats[i].post("/sit", BridgeHttp.body("port", hostPort, "name", "Away" + i));
+            final int at = i;
+            AgentGameTest.waitFor("the seat is told the rules of the draft", 10_000, () -> notice(seats[at]).contains("No deck is needed to ready."));
+        }
+        for (final BridgeHttp seat : seats) {
+            seat.post("/lobby/ready", BridgeHttp.body("ready", true));
+        }
+        AgentGameTest.waitFor("a seat has the first pack", 60_000, () -> pending(seats[0]) || pending(seats[1]));
+        final int first = pending(seats[0]) ? 0 : 1;
+        final BridgeHttp away = seats[first];
+        final BridgeHttp other = seats[1 - first];
+        assertEquals(away.get("/status").getAsJsonObject("draft").get("packSize").getAsInt(), 11);
+
+        RemoteClient client = null;
+        for (int slot = 0; slot < 2; slot++) {
+            if (("Away" + first).equals(lobby.getSlot(slot).getName())) {
+                client = FServerManager.getInstance().getClientBySlotIndex(slot);
+            }
+        }
+        final Field channel = RemoteClient.class.getDeclaredField("channel");
+        channel.setAccessible(true);
+        ((Channel) channel.get(client)).close();
+        AgentGameTest.waitFor("Forge picked for the seat that left, and the other seat has the pack", 30_000,
+                () -> pending(other) && other.get("/status").getAsJsonObject("draft").get("packSize").getAsInt() == 10);
+        AgentGameTest.waitFor("the seat that left is back", 60_000, () -> notice(away).endsWith("It is under way.")
+                && "CONNECTED".equals(away.get("/status").getAsJsonObject("connection").get("reconnectState").getAsString()));
+        assertFalse(pending(away), "the pack went on without the seat: " + away.get("/status").getAsJsonObject("draft"));
+    }
+
+    private static boolean pending(final BridgeHttp seat) throws Exception {
+        return seat.get("/status").getAsJsonObject("draft").get("pickPending").getAsBoolean();
+    }
+
     private static String notice(final BridgeHttp seat) throws Exception {
         final JsonElement notice = seat.get("/status").getAsJsonObject("lobby").getAsJsonObject("event").get("notice");
         return notice == null || notice.isJsonNull() ? "" : notice.getAsString();

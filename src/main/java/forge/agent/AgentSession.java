@@ -431,7 +431,18 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
 
     /** Forge's client tells its lobby listeners nothing when it stops trying to reconnect. */
     private void reconnectStateChanged(final FGameClient.ReconnectState state) {
-        if (state == FGameClient.ReconnectState.FAILED) {
+        if (state == FGameClient.ReconnectState.RECONNECTING) {
+            // While the seat is away Forge can pick for it, and the client is not told. The pack is the seat's to
+            // pick from again when the host sends it again (BoosterDraftHost.onSeatReconnected).
+            final boolean waiting;
+            synchronized (draftLock) {
+                waiting = draft.pickPending();
+                draft = draft.picked();
+            }
+            if (waiting) {
+                changed();
+            }
+        } else if (state == FGameClient.ReconnectState.FAILED) {
             lost("the host could not be reached again");
         } else if (state == FGameClient.ReconnectState.SEAT_LOST) {
             lost("the host no longer holds this seat");
