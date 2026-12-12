@@ -12,7 +12,8 @@ import java.util.function.Function;
  * Forge asks for the block, the packs, the cube or the theme through {@code SGuiChoose} and {@code SOptionPane},
  * which end in {@link AgentGuiBase}. The answers are given in the order Forge asks. A dialog with no answer
  * left, or an answer that is not among its choices, is cancelled as a person would cancel it, and
- * {@link #problem} says which dialog it was and what it offered.
+ * {@link #problem} says which dialog it was and what it offered. Once the product is set up, a question Forge
+ * asks while the event runs is cancelled where it can be and takes the first choice where it cannot, and is logged.
  */
 final class DialogScript {
 
@@ -22,6 +23,7 @@ final class DialogScript {
     private final String set;
     private final List<String> problems = new ArrayList<>();
     private final List<String> said = new ArrayList<>();
+    private boolean setUp;
 
     /**
      * @param answers one answer per dialog, in order
@@ -30,6 +32,11 @@ final class DialogScript {
     DialogScript(final List<String> answers, final String set) {
         this.answers.addAll(answers);
         this.set = set;
+    }
+
+    /** The product is set up. A dialog from here on is one Forge opens while the event runs. */
+    synchronized void setUpDone() {
+        setUp = true;
     }
 
     /** A list dialog. An empty list is Cancel. */
@@ -42,6 +49,12 @@ final class DialogScript {
         if (min < 0) {
             // Forge shows a list this way to reveal it. There is nothing to choose.
             return List.of();
+        }
+        if (setUp) {
+            final List<T> taken = min > 0 ? List.copyOf(items.subList(0, Math.min(min, items.size()))) : List.of();
+            System.err.println("[match-host] Forge asked \"" + message + "\" while the event ran. The host has nobody to ask and "
+                    + (taken.isEmpty() ? "cancelled it." : "took " + labels.subList(0, taken.size()) + "."));
+            return taken;
         }
         String answer = answers.poll();
         if (answer == null && set != null) {
@@ -58,12 +71,15 @@ final class DialogScript {
         int at = indexOf(labels, answer);
         if (at < 0 && answer.contains("/")) {
             // Packs given as A/B/C to a dialog that asks for one pack at a time.
+            // An answer of slashes alone splits into nothing.
             final String[] parts = answer.split("/");
             for (int i = parts.length - 1; i > 0; i--) {
                 answers.addFirst(parts[i].trim());
             }
-            answer = parts[0].trim();
-            at = indexOf(labels, answer);
+            if (parts.length > 0) {
+                answer = parts[0].trim();
+                at = indexOf(labels, answer);
+            }
         }
         if (at < 0) {
             problems.add("\"" + answer + "\" is not among Forge's choices for \"" + message + "\". " + listed(labels, answer));
@@ -74,6 +90,10 @@ final class DialogScript {
 
     /** A dialog that asks for text. Null is Cancel. */
     synchronized String input(final String message) {
+        if (setUp) {
+            System.err.println("[match-host] Forge asked \"" + message + "\" while the event ran. The host has nobody to ask and cancelled it.");
+            return null;
+        }
         final String answer = answers.poll();
         if (answer == null) {
             problems.add("Forge asked \"" + message + "\" and no answer was given.");

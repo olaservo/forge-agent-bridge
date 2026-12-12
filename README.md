@@ -129,9 +129,9 @@ With `--draft` or `--sealed` the host runs that event for its seats before the m
 
 The product is one of:
 
-- `--set <code>`: every pack is from that set, three for a draft and six for sealed. The host finds the block that holds the set in Forge's `res/blockdata/blocks.txt`.
-- `--cube <name>`: a cube, by the `Name` of its `.draft` file in Forge's `res/draft`. For sealed the name is that of a `.sealed` file in `res/sealed`.
-- `--pool <type>` with one `--choose <text>` for each choice Forge then asks for, in order. The types are Forge's own: `full` (every card in Forge), `block`, `fantasy`, `cube`, `chaos` (draft only), `cubecobra` and `prerelease` (sealed only). For `block` the choices are the block's name and then the packs, as `DKA/ISD/ISD` for a draft. For `chaos` it is the theme, for `cubecobra` the cube's id or URL, and for sealed from `full` the number of boosters.
+- `--set <code>`: every pack is from that set, three for a draft and six for sealed. The host finds the block that holds the set in Forge's `res/blockdata/blocks.txt`. `--choose` is refused with it. For packs from more than one set use `--pool block`.
+- `--cube <name>`: a cube, by the `Name` of its `.draft` file in Forge's `res/draft`. For sealed the name is that of a `.sealed` file in `res/sealed`, and Forge then asks how many boosters each player opens, so add `--choose <n>` with 3 to 12.
+- `--pool <type>` with one `--choose <text>` for each choice Forge then asks for, in order. The types are Forge's own: `full` (every card in Forge), `block`, `fantasy`, `cube`, `chaos` (draft only), `cubecobra` and `prerelease` (sealed only). For `block` the choices are the block's name and then the packs, as `DKA/ISD/ISD` for a draft. For `chaos` it is the theme, for `cubecobra` the cube's id or URL and for sealed then the number of boosters, 3 to 12, and for sealed from `full` the number of boosters.
 
 With `--variant <name>` and `--cube <name>` the draft is a two-player draft from one pack at a time, dealt from the cube: `rochester`, `glimpse`, `double-rochester` or `pancake`. The pod is the two seats, which are two players or one player and `--ai 1`.
 
@@ -163,7 +163,9 @@ How it runs:
 - Each player who joins is told in chat what the event is and when it starts.
 - The event starts 3 seconds after every open slot is taken and ready. No deck is needed to ready.
 - When every pool is out the host unreadies each player and says so in chat. A player builds a deck of at least 40 cards and readies again.
-- A match starts when at least two seats are in the lobby and every one of them is ready with a legal deck. A slot whose player has left is not waited for. A player who lost the connection during the draft and was not back when it ended has no pool: the host opens that slot and says so in chat. With more than two players in the lobby that is one game between all of them, so players who want to play in pairs leave and meet in other Limited lobbies. Forge has no pairings.
+- A match starts when at least two seats are in the lobby, one of them a player, and every one of them is ready with a legal deck from the event. A player's deck has to carry the event's id, which a deck built from the pool does. The host refuses another deck in chat. It does not check the cards against the pool, and neither does Forge's own lobby. A slot whose player has left is not waited for. A player who lost the connection during the draft and was not back when it ended has no pool: the host opens that slot and says so in chat. With more than two players in the lobby that is one game between all of them, so players who want to play in pairs leave and meet in other Limited lobbies. Forge has no pairings.
+- Some cards ask their drafter a question during a draft, such as Cogwork Librarian. Forge asks it in a dialog on the host. This host has nobody to ask, so it cancels the question where Forge allows that, takes the first choice where it does not, and logs it. `--set` leaves out the Conspiracy blocks. A cube may hold such cards.
+- If Forge fails while it starts the event or opens the pools, the host stops.
 - Forge 2.0.16 leaves a finished draft in the phase `DRAFTING`, and while an event is in that phase a player who leaves keeps the slot. The host moves the event to `POOL_DISTRIBUTION` when the draft is finished, the phase a sealed event ends in, and a player who leaves then frees the slot.
 - `AgentHostedEventTest` drafts with three bridge seats and one AI drafter and plays the match between two of them, and plays sealed against an AI seat. A cube was set up and not drafted. A Forge client as a player has not been run.
 
