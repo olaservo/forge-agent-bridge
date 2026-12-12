@@ -6,6 +6,9 @@ import static org.testng.Assert.assertNotNull;
 import static org.testng.Assert.assertThrows;
 import static org.testng.Assert.assertTrue;
 
+import java.io.File;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -27,6 +30,8 @@ import forge.gamemodes.net.server.FServerManager;
 import forge.gamemodes.net.server.ServerGameLobby;
 import forge.gui.GuiBase;
 import forge.interfaces.IUpdateable;
+import forge.item.PaperCard;
+import forge.localinstance.properties.ForgeConstants;
 import forge.localinstance.properties.ForgeNetPreferences.FNetPref;
 import forge.localinstance.properties.ForgePreferences.FPref;
 import forge.model.FModel;
@@ -196,6 +201,50 @@ public class AgentSequenceDraftTest {
         assertEquals(SequenceDraft.Variant.named("double rochester"), SequenceDraft.Variant.DOUBLE_ROCHESTER);
         assertEquals(SequenceDraft.Variant.named("Double-Rochester"), SequenceDraft.Variant.DOUBLE_ROCHESTER);
         assertThrows(IllegalArgumentException.class, () -> SequenceDraft.Variant.named("grid"));
+    }
+
+    @Test
+    public void basicLandsAndCardsThatActInADraftAreNotDealt() {
+        final List<PaperCard> cube = new ArrayList<>();
+        for (final String name : List.of("Lightning Bolt", "Forest", "Wastes", "Cogwork Librarian", "Agent of Acquisitions", "Evolving Wilds")) {
+            final PaperCard card = FModel.getMagicDb().getCommonCards().getCard(name);
+            assertNotNull(card, name);
+            cube.add(card);
+        }
+        final List<String> dealt = new ArrayList<>();
+        for (final PaperCard card : SequenceDraft.dealt(cube)) {
+            dealt.add(card.getName());
+        }
+        assertEquals(dealt, List.of("Lightning Bolt", "Evolving Wilds"));
+    }
+
+    /** A cube is found by name next to a file Forge cannot parse, and one whose deck file is missing is refused. */
+    @Test
+    public void aCubeIsReadFromItsOwnFileOnly() throws Exception {
+        final Path folder = Files.createTempDirectory("cubes");
+        try {
+            Files.copy(Path.of(ForgeConstants.DRAFT_DIR, CUBE + ".draft"), folder.resolve("good.draft"));
+            Files.writeString(folder.resolve("broken.draft"), "Name:Broken\nDeckFile:" + CUBE + "\nBooster: many Any\n");
+            Files.writeString(folder.resolve("missing.draft"), "Name:Missing\nDeckFile:No Such Deck\n");
+            assertEquals(SequenceDraft.cube(folder.toFile(), CUBE.toLowerCase()).getName(), CUBE);
+            try {
+                SequenceDraft.cube(folder.toFile(), "Missing");
+                throw new AssertionError("a cube with no deck file is refused");
+            } catch (final IllegalArgumentException e) {
+                assertTrue(e.getMessage().contains("names the deck file 'No Such Deck'"), e.getMessage());
+            }
+            try {
+                SequenceDraft.cube(folder.toFile(), "Nothing");
+                throw new AssertionError("an unknown cube is refused");
+            } catch (final IllegalArgumentException e) {
+                assertTrue(e.getMessage().contains("Broken") && e.getMessage().contains("Missing"), e.getMessage());
+            }
+        } finally {
+            for (final File file : folder.toFile().listFiles()) {
+                file.delete();
+            }
+            folder.toFile().delete();
+        }
     }
 
     private static boolean pooled(final BridgeHttp seat) throws Exception {

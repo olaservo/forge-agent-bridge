@@ -22,6 +22,7 @@ import forge.item.PaperCard;
 import forge.item.PaperCardPredicates;
 import forge.localinstance.properties.ForgeConstants;
 import forge.model.FModel;
+import forge.util.FileSection;
 import forge.util.FileUtil;
 import forge.util.MyRandom;
 
@@ -132,19 +133,24 @@ final class SequenceDraft extends BoosterDraft {
 
     /**
      * A draft from a cube in Forge's {@code res/draft}, by the {@code Name} in its {@code .draft} file. The cube's
-     * cards other than basic lands are shuffled and the variant's number dealt. A cube with fewer is refused.
+     * cards that can be dealt are shuffled and the variant's number dealt. A cube with fewer is refused.
      */
     static SequenceDraft fromCube(final Variant variant, final String cubeName) {
-        final CustomLimited cube = cube(cubeName);
-        final List<PaperCard> cards = new ArrayList<>();
-        for (final PaperCard card : cube.getCardPool().toFlatList()) {
-            if (!PaperCardPredicates.IS_BASIC_LAND_RARITY.test(card)) {
-                cards.add(card);
+        final CustomLimited cube = cube(new File(ForgeConstants.DRAFT_DIR), cubeName);
+        final List<PaperCard> all = cube.getCardPool().toFlatList();
+        final List<PaperCard> cards = dealt(all);
+        final List<String> acting = new ArrayList<>();
+        for (final PaperCard card : all) {
+            if (actsInDraft(card) && !acting.contains(card.getName())) {
+                acting.add(card.getName());
             }
+        }
+        if (!acting.isEmpty()) {
+            System.err.println("[match-host] left out of the " + variant.title + " draft, since they act during a draft: " + String.join("; ", acting));
         }
         if (cards.size() < variant.cards()) {
             throw new IllegalArgumentException("a " + variant.title + " draft takes " + variant.cards() + " cards and the cube "
-                    + cube.getName() + " has " + cards.size() + " that are not basic lands");
+                    + cube.getName() + " has " + cards.size() + " that can be dealt");
         }
         Collections.shuffle(cards, MyRandom.getRandom());
         // What BoosterDraft sets for a cube: the basic lands offered for the deck, and the AI's rankings.
@@ -153,21 +159,53 @@ final class SequenceDraft extends BoosterDraft {
         return new SequenceDraft(variant, cards, cube.getName() + ", " + variant.title);
     }
 
-    private static CustomLimited cube(final String name) {
-        final String[] files = new File(ForgeConstants.DRAFT_DIR).list();
+    /**
+     * The cards of a cube that are dealt: not the basic lands, and not the cards that act during a draft, such
+     * as Cogwork Librarian. Forge applies those as the card is picked, by keeping the pack with the seat or
+     * changing what is in it, and the sequence here has one seat and one pack size for each step.
+     */
+    static List<PaperCard> dealt(final List<PaperCard> cube) {
+        final List<PaperCard> cards = new ArrayList<>();
+        for (final PaperCard card : cube) {
+            if (!PaperCardPredicates.IS_BASIC_LAND.test(card) && !actsInDraft(card)) {
+                cards.add(card);
+            }
+        }
+        return cards;
+    }
+
+    private static boolean actsInDraft(final PaperCard card) {
+        final Iterable<String> actions = card.getRules().getMainPart().getDraftActions();
+        return actions != null && actions.iterator().hasNext();
+    }
+
+    /** The cube of that name among the {@code .draft} files of a folder. Only that file is parsed in full. */
+    static CustomLimited cube(final File folder, final String name) {
+        final String[] files = folder.list();
         final List<String> names = new ArrayList<>();
         for (final String file : files == null ? new String[0] : files) {
             if (!file.endsWith(FILE_EXT)) {
                 continue;
             }
-            final CustomLimited cube = CustomLimited.parse(FileUtil.readFile(ForgeConstants.DRAFT_DIR + file), FModel.getDecks().getCubes());
-            if (name.trim().equalsIgnoreCase(cube.getName())) {
-                return cube;
+            final List<String> lines = FileUtil.readFile(new File(folder, file));
+            final FileSection data = FileSection.parse(lines, FileSection.COLON_KV_SEPARATOR);
+            final String cubeName = data.get("Name");
+            if (cubeName == null) {
+                continue;
             }
-            names.add(cube.getName());
+            if (!name.trim().equalsIgnoreCase(cubeName.trim())) {
+                names.add(cubeName.trim());
+                continue;
+            }
+            // Forge deals from every card it has when the deck file is not found.
+            final String deckFile = data.get("DeckFile");
+            if (deckFile == null || FModel.getDecks().getCubes().get(deckFile) == null) {
+                throw new IllegalArgumentException("the cube " + cubeName.trim() + " names the deck file '" + deckFile + "', which is not among Forge's cube decks");
+            }
+            return CustomLimited.parse(lines, FModel.getDecks().getCubes());
         }
         Collections.sort(names);
-        throw new IllegalArgumentException("no cube named '" + name + "' in " + ForgeConstants.DRAFT_DIR + ". " + DialogScript.listed(names, name));
+        throw new IllegalArgumentException("no cube named '" + name + "' in " + folder + ". " + DialogScript.listed(names, name));
     }
 
     Variant variant() {
@@ -197,20 +235,33 @@ final class SequenceDraft extends BoosterDraft {
         startRound();
     }
 
-    /** One pack per round, to one seat. The base class opens a pack for every seat. */
+    /**
+     * One pack per round, to one seat. The base class opens a pack for every seat. Both seats go through
+     * {@code newPack}, which is where a player's count of picks in the round starts again, and the seat with
+     * no pack opens an empty one and drops it.
+     */
     @Override
     public boolean startRound() {
         if (packs.isEmpty()) {
             return false;
         }
         nextBoosterGroup++;
-        getAllPlayers().get((nextBoosterGroup - 1) % 2).receiveOpenedPack(packs.poll());
+        final int first = (nextBoosterGroup - 1) % 2;
+        for (int i = 0; i < 2; i++) {
+            final LimitedPlayer player = getAllPlayers().get(i);
+            player.receiveUnopenedPack(i == first ? packs.poll() : new DraftPack(new ArrayList<>(), nextBoosterGroup));
+            player.newPack();
+            if (i != first) {
+                player.passPack();
+            }
+        }
         return true;
     }
 
     /**
      * The host asks this after each pick that leaves cards in the pack, and passes the pack to the other seat
      * on false. The step is read from the size of the pack, since a pick that empties it is not asked about.
+     * No dealt card acts during the draft, so a pick takes one card from the pack and the host always asks.
      */
     @Override
     public boolean keepsPackAfterPick(final LimitedPlayer player) {

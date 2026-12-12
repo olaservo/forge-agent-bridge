@@ -23,6 +23,8 @@ if (-not $BridgeJar) {
     if (-not $built) { throw "Set -BridgeJar or FORGE_BRIDGE_JAR to a forge-agent-bridge jar, or build one here with mvn package." }
     $BridgeJar = $built.FullName
 }
+# A relative path is the caller's, and the host starts in Forge's folder.
+$BridgeJar = (Resolve-Path -LiteralPath $BridgeJar).Path
 
 $addresses = Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notlike "127.*" -and $_.IPAddress -notlike "169.254.*" } | ForEach-Object { $_.IPAddress }
 Write-Host "Players join at port $Port on: $($addresses -join ', ')"
@@ -36,3 +38,4 @@ try {
 } finally {
     Pop-Location
 }
+exit $LASTEXITCODE

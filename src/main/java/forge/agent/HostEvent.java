@@ -80,6 +80,8 @@ final class HostEvent {
                     throw new IllegalArgumentException("--draft and --sealed are one or the other");
                 }
                 format = "--draft".equals(args[i]) ? EventFormat.BOOSTER_DRAFT : EventFormat.SEALED;
+            } else if ("--variant".equals(args[i]) && i + 1 == args.length) {
+                throw new IllegalArgumentException("--variant takes a name: rochester, glimpse, double-rochester or pancake");
             } else if (i + 1 < args.length) {
                 switch (args[i]) {
                     case "--pool" -> pool = args[++i];

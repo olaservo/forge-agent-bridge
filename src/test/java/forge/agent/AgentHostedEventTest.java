@@ -186,6 +186,7 @@ public class AgentHostedEventTest {
         for (final String[] bad : List.of(
                 new String[] {"--variant", "glimpse"},
                 new String[] {"--draft", "--variant", "glimpse"},
+                new String[] {"--draft", "--cube", "Best of Innistrad", "--variant"},
                 new String[] {"--draft", "--set", "M11", "--variant", "glimpse"},
                 new String[] {"--sealed", "--cube", "Best of Innistrad", "--variant", "glimpse"},
                 new String[] {"--draft", "--cube", "Best of Innistrad", "--variant", "glimpse", "--pod", "4"},
