@@ -192,6 +192,7 @@ public class AgentHostedEventTest {
         seat.post("/lobby/ready", BridgeHttp.body("ready", true));
         assertEquals(draft(seat), 44, "two cards from each of 22 packs");
         assertEquals(seat.get("/draft/pool").get("size").getAsInt(), 44);
+        assertEquals(seat.get("/status").getAsJsonObject("draft").getAsJsonArray("picks").size(), 44, "the draft's own pool keeps its picks listed");
         AgentGameTest.waitFor("the AI slot has the deck it built", 10_000, () -> lobby.getSlot(1).getDeck() != null);
         assertTrue(lobby.getSlot(1).getDeck().getMain().countAll() >= 40, "the AI's deck is a Limited deck");
         AgentGameTest.waitFor("the host unreadies the seat", 10_000, () -> !lobby.getSlot(0).isReady());

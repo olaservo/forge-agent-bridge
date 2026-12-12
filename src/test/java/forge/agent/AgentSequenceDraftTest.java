@@ -21,6 +21,7 @@ import org.testng.annotations.Test;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
+import forge.deck.Deck;
 import forge.gamemodes.limited.LimitedPoolType;
 import forge.gamemodes.match.LobbySlot;
 import forge.gamemodes.match.LobbySlotType;
@@ -252,6 +253,24 @@ public class AgentSequenceDraftTest {
         // Forge counts this seat's picks in the draft and calls it pick 1.
         session.draftAutoPicked(0, card, 3, 1);
         assertEquals(session.autoPicks, List.of("Plains (pack 3 pick 2)"));
+    }
+
+    /** A draft's own pool keeps its picks listed. A sealed pool after a draft the host gave up comes without them. */
+    @Test
+    public void aPoolOfAnotherEventStartsThePickListAgain() {
+        final PaperCard card = FModel.getMagicDb().getCommonCards().getCard("Plains");
+        for (final String poolEvent : List.of("draft1", "sealed2")) {
+            final AgentSession session = new AgentSession();
+            session.draftPackArrived(0, List.of(card), 1, 0, 0);
+            session.draftEventId = "draft1";
+            session.picks.add("Plains");
+            session.autoPicks.add("Plains (pack 1 pick 1)");
+            session.receiveEventPool(poolEvent, new Deck("bridge test pool"));
+            final boolean same = poolEvent.equals("draft1");
+            assertEquals(session.picks.size(), same ? 1 : 0, "picks listed with the pool of " + poolEvent);
+            assertEquals(session.autoPicks.size(), same ? 1 : 0, "clock picks listed with the pool of " + poolEvent);
+            assertEquals(session.draftSnapshot(false).get("eventId"), poolEvent);
+        }
     }
 
     @Test

@@ -82,7 +82,7 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
     /** That line, as the host of this connection sent it, or null. */
     private volatile String eventNotice;
     /** The event the listed picks were made in. Guarded by draftLock. */
-    private String draftEventId;
+    String draftEventId;
     private volatile int mySlot = -1;
 
     /** A chat line. {@code from} is the player who said it, or null for a line from the host itself. */
@@ -523,12 +523,12 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
             path = "not saved: " + e;
         }
         synchronized (draftLock) {
-            if (draft.pool() != null) {
-                // A second pool with no pack in between is a sealed event after an earlier event.
+            if (draft.pool() != null || (draftEventId != null && !draftEventId.equals(eventId))) {
+                // A second pool with no pack in between is a sealed event after an earlier event. So is a pool of
+                // another event than the picks listed, after a draft the host ended without pools.
                 startEvent();
             }
             draft = draft.poolReceived(deck, eventId, path);
-            // A sealed pool after a draft is of another event, and the draft's picks are off the list.
             draftEventId = eventId;
         }
         // The deck in the slot, if any, was for an earlier match.
@@ -545,6 +545,7 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
 
     /** Forgets the picks of the event before this one. */
     private void startEvent() {
+        draftEventId = null;
         picks.clear();
         autoPicks.clear();
         sentPick = null;
