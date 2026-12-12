@@ -77,6 +77,10 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
     private ScheduledExecutorService heartbeat;
 
     private volatile GameLobbyData lobbyData;
+    /** How MatchHost's line about its event begins. */
+    static final String EVENT_NOTICE = "This lobby hosts ";
+    /** That line, as the host of this connection sent it, or null. */
+    private volatile String eventNotice;
     /** The event the listed picks were made in. Guarded by draftLock. */
     private String draftEventId;
     private volatile int mySlot = -1;
@@ -271,6 +275,7 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
         port = port0;
         name = name0;
         closeReason = null;
+        eventNotice = null;
         final FGameClient c = new FGameClient(name0, gui, host0, port0);
         c.addLobbyListener(this);
         c.setDraftHandler(this);
@@ -377,6 +382,10 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
     @Override
     public void message(final String source, final String message, final ChatMessage.MessageType type) {
         chat.add(new ChatLine(source, message));
+        // MatchHost's line to a player who joins a lobby with an event. From the host, so it names no player.
+        if (source == null && message != null && message.startsWith(EVENT_NOTICE)) {
+            eventNotice = message;
+        }
         changed();
     }
 
@@ -1305,7 +1314,15 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
     }
 
     Map<String, Object> lobbySnapshot() {
-        return Snapshots.lobby(lobbyData, lobby, mySlot, lobbyDeck);
+        final Map<String, Object> m = Snapshots.lobby(lobbyData, lobby, mySlot, lobbyDeck);
+        final String notice = eventNotice;
+        if (notice != null && m.get("event") instanceof Map<?, ?> event) {
+            // Chat keeps its last lines only, and lines of a lobby the seat has left.
+            @SuppressWarnings("unchecked")
+            final Map<String, Object> em = (Map<String, Object>) event;
+            em.put("notice", notice);
+        }
+        return m;
     }
 
     Map<String, Object> draftSnapshot(final boolean withCards) {

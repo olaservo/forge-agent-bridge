@@ -187,6 +187,8 @@ public class AgentHostedEventTest {
         seat.post("/sit", BridgeHttp.body("port", hostPort, "name", "GlimpseBot"));
         AgentGameTest.waitFor("the seat is told the rules of the draft", 10_000,
                 () -> chat(seat).contains("This lobby hosts a two-player draft") && chat(seat).contains("Glimpse draft, 22 packs of 4 cards"));
+        final String notice = seat.get("/status").getAsJsonObject("lobby").getAsJsonObject("event").get("notice").getAsString();
+        assertTrue(notice.startsWith("This lobby hosts a two-player draft, ") && notice.contains("Glimpse draft, 22 packs of 4 cards"), notice);
         seat.post("/lobby/ready", BridgeHttp.body("ready", true));
         assertEquals(draft(seat), 44, "two cards from each of 22 packs");
         assertEquals(seat.get("/draft/pool").get("size").getAsInt(), 44);
