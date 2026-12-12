@@ -387,8 +387,10 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
         if (source == null && message != null && message.startsWith(EVENT_NOTICE)) {
             eventNotice = message;
         }
-        // Forge's draft host, to every seat, when one is back (BoosterDraftHost.addBroadcastReconnect).
-        if (source == null && message != null && message.startsWith(name + " reconnected ") && message.endsWith("picking live again.")) {
+        // Forge's draft host, to every seat, when one is back (BoosterDraftHost.addBroadcastReconnect). It reaches a
+        // client that is reconnecting only once the host has its new connection, whichever seat it names, and the
+        // host can spell this seat's name another way.
+        if (source == null && message != null && message.contains(" reconnected ") && message.endsWith("picking live again.")) {
             backInTheDraft();
         }
         changed();
