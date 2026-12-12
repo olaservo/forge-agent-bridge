@@ -13,7 +13,8 @@ import java.util.function.Function;
  * which end in {@link AgentGuiBase}. The answers are given in the order Forge asks. A dialog with no answer
  * left, or an answer that is not among its choices, is cancelled as a person would cancel it, and
  * {@link #problem} says which dialog it was and what it offered. Once the product is set up, a question Forge
- * asks while the event runs is cancelled where it can be and takes the first choice where it cannot, and is logged.
+ * asks while the event runs is answered No when it is a yes or no. Any other is cancelled where it can be and
+ * takes the first choice where it cannot. Each is logged.
  */
 final class DialogScript {
 
@@ -51,9 +52,13 @@ final class DialogScript {
             return List.of();
         }
         if (setUp) {
-            final List<T> taken = min > 0 ? List.copyOf(items.subList(0, Math.min(min, items.size()))) : List.of();
+            // A card that asks its drafter whether to use it. Forge reads only "No" as declining, and a
+            // cancelled question goes on to the next one (LimitedPlayer.handleWhispergearSneak).
+            final int no = labels.size() == 2 && labels.contains("Yes") ? labels.indexOf("No") : -1;
+            final List<T> taken = no >= 0 ? List.of(items.get(no))
+                    : min > 0 ? List.copyOf(items.subList(0, Math.min(min, items.size()))) : List.of();
             System.err.println("[match-host] Forge asked \"" + message + "\" while the event ran. The host has nobody to ask and "
-                    + (taken.isEmpty() ? "cancelled it." : "took " + labels.subList(0, taken.size()) + "."));
+                    + (taken.isEmpty() ? "cancelled it." : no >= 0 ? "answered No." : "took " + labels.subList(0, taken.size()) + "."));
             return taken;
         }
         String answer = answers.poll();

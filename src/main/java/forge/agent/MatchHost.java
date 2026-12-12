@@ -70,6 +70,8 @@ public final class MatchHost {
     private final Map<Integer, Deck> refused = new HashMap<>();
     private final Set<Integer> told = new HashSet<>();
     private final Set<Integer> deckless = new HashSet<>();
+    /** Slots that read as a player's with no client connected, at the last look. */
+    private final Set<Integer> absent = new HashSet<>();
     private ServerGameLobby lobby;
     private volatile boolean stopped;
     /** True once the event's pools are with the seats. From then on a match is between the seats still in the lobby. */
@@ -258,6 +260,14 @@ public final class MatchHost {
         lobby.setListener(new IUpdateable() {
             @Override
             public void update(final boolean fullUpdate) {
+                // Forge keeps a slot's deck when its player leaves, and the next player to take the slot would hold it.
+                for (int i = 0; i < lobby.getNumberOfSlots(); i++) {
+                    final LobbySlot slot = lobby.getSlot(i);
+                    if (slot.getType() == LobbySlotType.OPEN && slot.getDeck() != null) {
+                        slot.setDeck(null);
+                        slot.setDeckName(null);
+                    }
+                }
                 server.updateLobbyState();
             }
 
@@ -419,21 +429,34 @@ public final class MatchHost {
     }
 
     /**
-     * A player who lost the connection during the draft and was not back when it ended. Forge picked for them,
-     * kept their slot and sent their pool to nobody, so the slot is opened and the others are not left waiting on it.
+     * Opens the slot of a player who has no connection, seen at two looks in a row: a slot reads REMOTE a moment
+     * before Forge maps a joining client to it. A player who lost the connection during the draft and was not
+     * back when it ended is one. Forge picked for them, kept their slot and sent their pool to nobody, so the
+     * others would be left waiting on it. Forge has no lock to share for this, so a player who comes back
+     * between the look and the command keeps the slot.
+     *
+     * @param draftEnd true for the look at the end of the draft, for the chat line
      */
-    private void freeAbsentDrafters() {
+    private void freeAbsentPlayers(final boolean draftEnd) {
         for (int i = 0; i < lobby.getNumberOfSlots(); i++) {
             final LobbySlot slot = lobby.getSlot(i);
-            if (slot.getType() == LobbySlotType.REMOTE && server.getClientBySlotIndex(i) == null) {
-                final String name = slot.getName();
-                // Forge keeps the lost client under its name and gives a login with that name the old slot
-                // back, whoever holds the slot by then. Its /skipreconnect drops that record and opens the slot.
-                server.handleCommand("/skipreconnect " + name);
-                if (lobby.getSlot(i).getType() == LobbySlotType.REMOTE) {
-                    lobby.disconnectPlayer(i);
-                }
-                say(name + " was not connected when the draft ended and has no pool. The slot is open again.");
+            if (slot.getType() != LobbySlotType.REMOTE || server.getClientBySlotIndex(i) != null) {
+                absent.remove(i);
+                continue;
+            }
+            if (absent.add(i)) {
+                continue;
+            }
+            absent.remove(i);
+            final String name = slot.getName();
+            // Forge keeps the lost client under its name and gives a login with that name the old slot
+            // back, whoever holds the slot by then. Its /skipreconnect drops that record and opens the slot.
+            server.handleCommand("/skipreconnect " + name);
+            if (lobby.getSlot(i).getType() == LobbySlotType.REMOTE && server.getClientBySlotIndex(i) == null) {
+                lobby.disconnectPlayer(i);
+            }
+            if (lobby.getSlot(i).getType() != LobbySlotType.REMOTE) {
+                say(name + (draftEnd ? " was not connected when the draft ended and has no pool." : " is not connected.") + " The slot is open again.");
             }
         }
     }
@@ -504,7 +527,9 @@ public final class MatchHost {
             // leaves keeps the slot for a reconnect that the draft no longer waits for (FServerManager.channelInactive).
             // In the phase a sealed event ends in, a player who leaves frees the slot.
             e.setPhase(EventPhase.POOL_DISTRIBUTION);
-            freeAbsentDrafters();
+            freeAbsentPlayers(true);
+            Thread.sleep(POLL_MILLIS);
+            freeAbsentPlayers(true);
             unreadyPlayers();
             final CardEdition lands = IBoosterDraft.LAND_SET_CODE[0];
             final List<LimitedPlayer> players = draft.getAllPlayers();
@@ -566,6 +591,11 @@ public final class MatchHost {
         boolean played = false;
         while (!stopped) {
             tellJoiners();
+            if (eventOver && lobby.getHostedMatch() == null) {
+                // A player who dropped as the draft ended, or during a match that is now over, holds a slot
+                // nobody is in, and the next match would wait on it.
+                freeAbsentPlayers(false);
+            }
             final boolean ready = lobby.getHostedMatch() == null && seatsReady();
             if (played && lobby.getHostedMatch() == null && !ready) {
                 played = false;
@@ -689,6 +719,9 @@ public final class MatchHost {
                 // for the slot reaches nobody.
                 if (event != null && !eventOver) {
                     server.sendToSlot(i, new MessageEvent(eventNotice()));
+                } else if (event != null) {
+                    server.sendToSlot(i, new MessageEvent("The " + event.formatName() + " event of this lobby is over. A match here takes a deck built from "
+                            + "its pool. Ready with yours, or leave the lobby if you were not in the event: the match waits for every player in it."));
                 }
                 for (int j = 0; j < lobby.getNumberOfSlots(); j++) {
                     final LobbySlot slot = lobby.getSlot(j);
