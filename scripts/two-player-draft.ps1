@@ -27,6 +27,7 @@ if (-not $BridgeJar) {
     $BridgeJar = $built[0].FullName
 }
 # A relative path is the caller's, and the host starts in Forge's folder.
+if (-not (Test-Path -LiteralPath $BridgeJar -PathType Leaf)) { throw "No bridge jar at $BridgeJar." }
 $BridgeJar = (Resolve-Path -LiteralPath $BridgeJar).Path
 
 $addresses = Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notlike "127.*" -and $_.IPAddress -notlike "169.254.*" } | ForEach-Object { $_.IPAddress }
