@@ -134,6 +134,8 @@ public class AgentHostedEventTest {
         Thread.sleep(4_000);
         assertTrue(lobby.getHostedMatch() == null, "no match while a seat in the lobby is not ready");
 
+        buildDeck(seats.get(2));
+        AgentGameTest.waitFor("the third seat's deck reaches its slot", 10_000, () -> lobby.getSlot(2).getDeck() != null);
         seats.get(2).post("/disconnect", new JsonObject());
         inGame(seats.get(0), seats.get(1));
         final List<String> players = new ArrayList<>();
@@ -142,6 +144,7 @@ public class AgentHostedEventTest {
         }
         assertEquals(players, List.of("FirstBot", "SecondBot"), "the match is between the seats that stayed");
         assertEquals(lobby.getSlot(2).getType(), LobbySlotType.OPEN);
+        assertNull(lobby.getSlot(2).getDeck(), "the slot a player left holds no deck for the next player");
         endMatch(seats.get(0), seats.get(1));
     }
 
@@ -171,6 +174,20 @@ public class AgentHostedEventTest {
         drops.post("/sit", BridgeHttp.body("port", hostPort, "name", "DropBot"));
         AgentGameTest.waitFor("the drafter who comes back takes the open slot as a new player", 10_000,
                 () -> lobby.getSlot(1).getType() == LobbySlotType.REMOTE && FServerManager.getInstance().getClientBySlotIndex(1) != null);
+        AgentGameTest.waitFor("a player who joins after the event is told it is over", 10_000,
+                () -> chat(drops).contains("The draft event of this lobby is over"));
+    }
+
+    /** A card that asks its drafter something while the draft runs: the host declines a yes or no. */
+    @Test
+    public void aQuestionWhileTheEventRunsIsAnsweredByTheHost() {
+        final DialogScript script = new DialogScript(List.of(), null);
+        script.setUpDone();
+        assertEquals(script.choose("Peek at a booster pack with Whispergear Sneak?", 0, List.of("Yes", "No"), null), List.of("No"));
+        assertEquals(script.choose("Draft an extra pick with Cogwork Librarian?", 1, List.of("Yes", "No"), null), List.of("No"));
+        assertEquals(script.choose("Choose a color", 1, List.of("White", "Blue"), null), List.of("White"));
+        assertEquals(script.choose("Peek at another player's last pick?", 0, List.of("Seat 1", "Seat 2"), null), List.of());
+        assertNull(script.input("Which cube?"));
     }
 
     /**
