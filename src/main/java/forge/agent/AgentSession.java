@@ -493,8 +493,9 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
         synchronized (draftLock) {
             // Forge 2.0.16 counts the pick from the seat's picks in the whole draft (BoosterDraftHost.addNotifyAutoPick),
             // which is its place in the pack only when every pack goes round the pod. The pack the seat holds says
-            // where the pick was made, and the notice comes before the seat's next pack.
-            final boolean held = draft.pickPending() && draft.packNumber() > 0;
+            // where the pick was made, and the notice comes before the seat's next pack. That holds also when the
+            // seat has sent a pick of its own that the clock beat.
+            final boolean held = draft.packNumber() > 0;
             autoPicks.add(card.getName() + " (pack " + (held ? draft.packNumber() : packNo) + " pick " + (held ? draft.pickNumber() : pickInPack) + ")");
             picks.add(card.getName());
             autoPickEcho = true;

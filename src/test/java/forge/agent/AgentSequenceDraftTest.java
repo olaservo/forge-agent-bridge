@@ -236,6 +236,21 @@ public class AgentSequenceDraftTest {
         }
     }
 
+    /** The clock's notice can come after the seat sent a pick of its own, when no pick is pending. */
+    @Test
+    public void aClockPickThatBeatTheSeatsOwnIsListedAtItsPlaceToo() {
+        final AgentSession session = new AgentSession();
+        final PaperCard card = FModel.getMagicDb().getCommonCards().getCard("Plains");
+        session.draftPackArrived(0, List.of(card, card), 3, 1, 5);
+        // The state a sent pick leaves: the pack is shown and no pick is pending.
+        session.draftAutoPicked(0, card, 3, 1);
+        assertFalse((Boolean) session.draftSnapshot(false).get("pickPending"));
+        session.autoPicks.clear();
+        // Forge counts this seat's picks in the draft and calls it pick 1.
+        session.draftAutoPicked(0, card, 3, 1);
+        assertEquals(session.autoPicks, List.of("Plains (pack 3 pick 2)"));
+    }
+
     @Test
     public void aCubeThatIsTooSmallOrUnknownIsRefused() {
         assertThrows(IllegalArgumentException.class, () -> SequenceDraft.fromCube(SequenceDraft.Variant.GLIMPSE, "No Such Cube"));
