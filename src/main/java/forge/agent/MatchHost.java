@@ -454,6 +454,8 @@ public final class MatchHost {
             }
             say("Every seat is ready. The " + what + " starts in " + START_DELAY_MILLIS / 1000 + " seconds.");
             Thread.sleep(START_DELAY_MILLIS);
+            // A player who took a seat during the wait starts the event too, and is told what it is first.
+            tellJoiners();
             if (stopped || (everySlotTaken() && lobby.findFirstUnreadySlot() == null)) {
                 break;
             }
