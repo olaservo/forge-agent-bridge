@@ -240,6 +240,7 @@ public class AgentHostedEventTest {
                 new String[] {"--draft", "--set", "M11", "--variant", "glimpse"},
                 new String[] {"--sealed", "--cube", "Best of Innistrad", "--variant", "glimpse"},
                 new String[] {"--draft", "--cube", "Best of Innistrad", "--variant", "glimpse", "--pod", "4"},
+                new String[] {"--draft", "--cube", "Best of Innistrad", "--variant", "pancake", "--timer", "30"},
                 new String[] {"--draft", "--cube", "Best of Innistrad", "--variant", "grid"})) {
             try {
                 HostEvent.fromArgs(bad);

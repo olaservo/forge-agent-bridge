@@ -134,6 +134,11 @@ final class HostEvent {
         if (timer < 0 || grace < 0) {
             throw new IllegalArgumentException("--timer and --grace take 0 or more seconds");
         }
+        if (variant == SequenceDraft.Variant.PANCAKE && timer > 0) {
+            // Forge's pick message names a card and no place in the pack (DraftPickEvent).
+            throw new IllegalArgumentException("--variant pancake takes no --timer: a pick that reaches the host after its clock has picked "
+                    + "is taken as the seat's next pick from the pack, which can burn a card the seat meant to keep");
+        }
         if (variant != null) {
             if (format != EventFormat.BOOSTER_DRAFT || cube == null || answers.size() > 1) {
                 throw new IllegalArgumentException("--variant goes with --draft and --cube <name>, and takes no --choose: the draft is dealt from the cube");

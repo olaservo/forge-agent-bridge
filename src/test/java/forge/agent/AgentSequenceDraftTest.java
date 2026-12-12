@@ -173,6 +173,7 @@ public class AgentSequenceDraftTest {
     @Test(timeOut = 120_000)
     public void aDraftThatWasGivenUpIsForgottenInTheNext() throws Exception {
         final BridgeHttp[] seats = {seat(), seat()};
+        final List<String> events = new ArrayList<>();
         for (int round = 0; round < 2; round++) {
             final int port = HOST_PORT + 10 + round;
             // A new name each time: a seat that left a draft is kept for a reconnect under its name.
@@ -196,6 +197,8 @@ public class AgentSequenceDraftTest {
             });
             final JsonObject draft = second[0].get("/status").getAsJsonObject("draft");
             assertEquals(draft.getAsJsonArray("picks").size(), 0, "round " + round + ", the second seat has not picked in this draft: " + draft.getAsJsonArray("picks"));
+            assertFalse(events.contains(draft.get("eventId").getAsString()), "the draft is named by its own event id");
+            events.add(draft.get("eventId").getAsString());
             final JsonObject pack = second[0].get("/draft/pack");
             second[0].post("/draft/pick", BridgeHttp.body("card", "0", "at", pack.get("at").getAsString()));
             AgentGameTest.waitFor("the second seat's pick is listed", 10_000, () -> second[0].get("/status").getAsJsonObject("draft").getAsJsonArray("picks").size() == 1);

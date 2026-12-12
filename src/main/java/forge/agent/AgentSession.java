@@ -1309,7 +1309,12 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
     }
 
     Map<String, Object> draftSnapshot(final boolean withCards) {
-        return Snapshots.draft(draft, picks, autoPicks, withCards);
+        final Map<String, Object> m = Snapshots.draft(draft, picks, autoPicks, withCards);
+        synchronized (draftLock) {
+            // The event the listed picks were made in, so a reader can tell one draft from the next.
+            m.put("eventId", draftEventId);
+        }
+        return m;
     }
 
     Map<String, Object> poolSnapshot() {
