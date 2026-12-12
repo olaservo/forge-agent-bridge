@@ -36,6 +36,8 @@ import forge.gamemodes.match.Selection;
 import forge.gamemodes.match.YieldUpdate;
 import forge.gamemodes.net.ChatMessage;
 import forge.gamemodes.net.client.ClientGameLobby;
+import forge.gamemodes.net.EventFormat;
+import forge.gamemodes.net.EventPhase;
 import forge.gamemodes.net.client.FGameClient;
 import forge.gamemodes.net.event.DraftPickEvent;
 import forge.gamemodes.net.event.HeartbeatEvent;
@@ -451,9 +453,13 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
             // While the seat is away Forge can pick for it, and the client is not told. The pack is the seat's to
             // pick from again when the host sends it again (BoosterDraftHost.onSeatReconnected).
             final FGameClient c = client;
-            // By the lobby's event, so that a seat that has had no pack of the draft yet is marked too. Its phase does
-            // not say whether the draft has begun: a client in a draft of Forge 2.0.16 still reads LOBBY_GATHER.
-            final String event = lobbyEventId();
+            // A draft the lobby says is on, so that a seat that has had no pack of it yet is marked too. MatchHost
+            // sends the lobby when the draft starts. Forge 2.0.16 does not, and a client of its own host still
+            // reads LOBBY_GATHER in a draft, where only a seat that has had a pack is marked.
+            final GameLobbyData data = lobbyData;
+            final NetworkEventView view = data == null ? null : data.getEventView();
+            final String drafting = view != null && view.getFormat() == EventFormat.BOOSTER_DRAFT && view.getPhase() == EventPhase.DRAFTING
+                    ? view.getEventId() : null;
             final String away;
             synchronized (draftLock) {
                 // Forge's client can report a retry after a pack has ended the reconnect, when its 5 s watch ran
@@ -461,8 +467,8 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
                 if (c == null || c.getReconnectState() != FGameClient.ReconnectState.RECONNECTING) {
                     return;
                 }
-                away = draft.pool() != null && (event == null || event.equals(draft.poolEventId())) ? null
-                        : event != null ? event : draft.packNumber() > 0 ? draftEventId : null;
+                away = draft.pool() != null && (drafting == null || drafting.equals(draft.poolEventId())) ? null
+                        : drafting != null ? drafting : draft.packNumber() > 0 ? draftEventId : null;
                 draft = draft.picked();
                 if (away != null) {
                     awayInEvent = away;

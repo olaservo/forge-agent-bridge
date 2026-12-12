@@ -411,6 +411,8 @@ public class AgentHostedEventTest {
         final BridgeHttp starter = seats[first];
         final BridgeHttp waiter = seats[1 - first];
         assertEquals(waiter.get("/status").getAsJsonObject("draft").get("packNumber").getAsInt(), 0, "the other seat has had no pack");
+        AgentGameTest.waitFor("the seat with no pack reads that the draft is on", 10_000,
+                () -> "DRAFTING".equals(waiter.get("/status").getAsJsonObject("lobby").getAsJsonObject("event").get("phase").getAsString()));
 
         RemoteClient client = null;
         for (int slot = 0; slot < 2; slot++) {

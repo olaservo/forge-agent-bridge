@@ -609,6 +609,8 @@ public final class MatchHost {
                 throw new IllegalStateException("Forge did not start the draft. " + script.problem());
             }
             eventStarted = true;
+            // So that each seat's client reads that the draft is on, also a seat with no pack yet.
+            sendLobby();
             final StringBuilder seating = new StringBuilder();
             for (final EventParticipant p : e.getParticipants()) {
                 seating.append(' ').append(p.getSeatIndex()).append('=').append(p.getName());
@@ -826,6 +828,17 @@ public final class MatchHost {
      * Tells each player who joins, in chat, which slots Forge's AI plays and with which deck, and what the
      * event is while it has not started.
      */
+    /**
+     * Sends every client the lobby with the event as it is now. Forge copies the event into the lobby it sends only
+     * when the lobby changes (ServerGameLobby.updateView), so a client reads the phase the event had at the last
+     * change: LOBBY_GATHER through a whole draft.
+     */
+    private void sendLobby() {
+        final NetworkEvent e = lobby.getCurrentEvent();
+        lobby.getData().setEventView(e == null ? null : e.toView());
+        server.updateLobbyState();
+    }
+
     private void tellJoiners() {
         for (int i = 0; (ai > 0 || event != null) && i < lobby.getNumberOfSlots(); i++) {
             final RemoteClient client = server.getClientBySlotIndex(i);
@@ -840,7 +853,7 @@ public final class MatchHost {
                 if (eventStarted && !eventOver) {
                     // Forge gives a drafter's seat to a new client under its name and sends it the pack, but not
                     // the lobby, without which the client does not know it is seated.
-                    server.updateLobbyState();
+                    sendLobby();
                 }
                 if (event != null && !eventOver) {
                     server.sendToSlot(i, new MessageEvent(eventNotice()));
