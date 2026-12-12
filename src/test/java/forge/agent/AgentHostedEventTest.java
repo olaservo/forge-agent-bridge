@@ -148,6 +148,65 @@ public class AgentHostedEventTest {
         AgentGameTest.waitFor("the host ends the match", 30_000, () -> lobby.getHostedMatch() == null);
     }
 
+    /**
+     * A two-player draft from one pack at a time: one seat and one Forge AI seat draft Glimpse from a cube, and
+     * play the match with the decks they build.
+     */
+    @Test(timeOut = 300_000)
+    public void aSeatDraftsGlimpseAgainstTheHostsAi() throws Exception {
+        host(2, 1, new HostEvent(EventFormat.BOOSTER_DRAFT, "cube", List.of("Cube Tutor 720"), null, 2, 0, 0, SequenceDraft.Variant.GLIMPSE));
+        assertTrue(host.eventLine().matches("MATCH_HOST_EVENT format=draft id=\\w+ pod=2 timer=0 variant=glimpse product=.*Cube Tutor 720, Glimpse"), host.eventLine());
+        final BridgeHttp seat = seat();
+        seat.post("/sit", BridgeHttp.body("port", hostPort, "name", "GlimpseBot"));
+        AgentGameTest.waitFor("the seat is told the rules of the draft", 10_000,
+                () -> chat(seat).contains("This lobby hosts a two-player draft") && chat(seat).contains("Glimpse draft, 22 packs of 4 cards"));
+        seat.post("/lobby/ready", BridgeHttp.body("ready", true));
+        assertEquals(draft(seat), 44, "two cards from each of 22 packs");
+        assertEquals(seat.get("/draft/pool").get("size").getAsInt(), 44);
+        AgentGameTest.waitFor("the AI slot has the deck it built", 10_000, () -> lobby.getSlot(1).getDeck() != null);
+        assertTrue(lobby.getSlot(1).getDeck().getMain().countAll() >= 40, "the AI's deck is a Limited deck");
+        AgentGameTest.waitFor("the host unreadies the seat", 10_000, () -> !lobby.getSlot(0).isReady());
+
+        buildDeck(seat);
+        seat.post("/lobby/ready", BridgeHttp.body("ready", true));
+        inGame(seat);
+        seat.post("/game/act", BridgeHttp.body("action", "concede", "id", null));
+        AgentGameTest.waitFor("the game ends on the concession", 30_000, () -> seat.get("/game").get("gameOver").getAsBoolean());
+        seat.post("/game/act", BridgeHttp.body("action", "quit", "id", null));
+        AgentGameTest.waitFor("the host ends the match", 30_000, () -> lobby.getHostedMatch() == null);
+    }
+
+    @Test
+    public void theOptionsOfATwoPlayerDraftAreChecked() throws Exception {
+        final HostEvent glimpse = HostEvent.fromArgs(new String[] {"--draft", "--cube", "Best of Innistrad", "--variant", "glimpse"});
+        assertEquals(glimpse.variant, SequenceDraft.Variant.GLIMPSE);
+        assertEquals(glimpse.answers, List.of("Best of Innistrad"));
+        assertEquals(glimpse.pod, 2);
+        assertTrue(glimpse.seatsProblem(2) == null && glimpse.seatsProblem(3).contains("two seats"), "a two-player draft has two seats");
+        for (final String[] bad : List.of(
+                new String[] {"--variant", "glimpse"},
+                new String[] {"--draft", "--variant", "glimpse"},
+                new String[] {"--draft", "--set", "M11", "--variant", "glimpse"},
+                new String[] {"--sealed", "--cube", "Best of Innistrad", "--variant", "glimpse"},
+                new String[] {"--draft", "--cube", "Best of Innistrad", "--variant", "glimpse", "--pod", "4"},
+                new String[] {"--draft", "--cube", "Best of Innistrad", "--variant", "grid"})) {
+            try {
+                HostEvent.fromArgs(bad);
+                throw new AssertionError("refused: " + String.join(" ", bad));
+            } catch (final IllegalArgumentException e) {
+                assertFalse(e.getMessage().isEmpty());
+            }
+        }
+        try {
+            new MatchHost(RiggedMatch.freePort(), 2, false, 1, 0, List.of(),
+                    new HostEvent(EventFormat.BOOSTER_DRAFT, "cube", List.of("No Such Cube"), null, 2, 0, 0, SequenceDraft.Variant.GLIMPSE)).open();
+            throw new AssertionError("a cube Forge does not have is refused");
+        } catch (final IllegalArgumentException e) {
+            assertTrue(e.getMessage().contains("no cube named 'No Such Cube'") && e.getMessage().contains("The choices are:") && e.getMessage().contains(" more."), e.getMessage());
+        }
+        assertNull(((AgentGuiBase) GuiBase.getInterface()).script);
+    }
+
     @Test
     public void aProductForgeDoesNotHaveIsRefusedWithItsChoices() throws Exception {
         try {

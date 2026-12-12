@@ -1,0 +1,217 @@
+package forge.agent;
+
+import static org.testng.Assert.assertEquals;
+import static org.testng.Assert.assertFalse;
+import static org.testng.Assert.assertNotNull;
+import static org.testng.Assert.assertThrows;
+import static org.testng.Assert.assertTrue;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
+import org.testng.annotations.AfterMethod;
+import org.testng.annotations.BeforeClass;
+import org.testng.annotations.DataProvider;
+import org.testng.annotations.Test;
+
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+
+import forge.gamemodes.limited.LimitedPoolType;
+import forge.gamemodes.match.LobbySlot;
+import forge.gamemodes.match.LobbySlotType;
+import forge.gamemodes.net.EventFormat;
+import forge.gamemodes.net.EventPhase;
+import forge.gamemodes.net.server.FServerManager;
+import forge.gamemodes.net.server.ServerGameLobby;
+import forge.gui.GuiBase;
+import forge.interfaces.IUpdateable;
+import forge.localinstance.properties.ForgeNetPreferences.FNetPref;
+import forge.localinstance.properties.ForgePreferences.FPref;
+import forge.model.FModel;
+
+/**
+ * Hosts each two-player draft in-process with no seat of the host's own, and two bridge seats draft it over
+ * HTTP as the MCP server would. Each seat picks the first card of every pack it is sent. The test checks who
+ * was sent each pack and how many cards it held, and that each pool is what that seat picked and did not burn.
+ */
+public class AgentSequenceDraftTest {
+
+    private static final int HOST_PORT = 36781;
+    /** A cube that ships with Forge, with more cards than any of the drafts takes. */
+    private static final String CUBE = "Cube Tutor 720";
+    private FServerManager server;
+    private ServerGameLobby lobby;
+    private final List<AgentBridge> bridges = new ArrayList<>();
+
+    /** One pack as a seat was sent it. */
+    private record Sent(int seat, int packNumber, int packSize, String picked) {
+    }
+
+    @BeforeClass
+    public void initializeModel() {
+        GuiBase.setInterface(new AgentGuiBase());
+        FModel.initialize(null, preferences -> {
+            preferences.setPref(FPref.LOAD_CARD_SCRIPTS_LAZILY, false);
+            preferences.setPref(FPref.UI_LANGUAGE, "en-US");
+            return null;
+        });
+        FModel.getNetPreferences().setPref(FNetPref.UPnP, "NEVER");
+    }
+
+    @AfterMethod(alwaysRun = true)
+    public void tearDown() {
+        for (final AgentBridge b : bridges) {
+            b.stop();
+        }
+        bridges.clear();
+        if (server != null) {
+            server.stopServer();
+            server = null;
+        }
+    }
+
+    @DataProvider
+    public Object[][] variants() {
+        final Object[][] all = new Object[SequenceDraft.Variant.values().length][];
+        for (final SequenceDraft.Variant v : SequenceDraft.Variant.values()) {
+            all[v.ordinal()] = new Object[] {v};
+        }
+        return all;
+    }
+
+    @Test(dataProvider = "variants", timeOut = 300_000)
+    public void twoSeatsDraft(final SequenceDraft.Variant variant) throws Exception {
+        final int port = HOST_PORT + variant.ordinal();
+        server = FServerManager.getInstance();
+        lobby = new ServerGameLobby();
+        server.startServer(port);
+        server.setLobby(lobby);
+        lobby.setListener(new IUpdateable() {
+            @Override
+            public void update(final boolean fullUpdate) {
+                server.updateLobbyState();
+            }
+
+            @Override
+            public void update(final int slot, final LobbySlotType type) {
+            }
+        });
+        // As MatchHost does: the host has no seat, so the first player to join takes its slot.
+        final LobbySlot first = lobby.getSlot(0);
+        first.setType(LobbySlotType.OPEN);
+        first.setName("");
+        first.setIsReady(false);
+        while (lobby.getNumberOfSlots() < 2) {
+            lobby.addSlot();
+        }
+        lobby.setLimitedMode(true);
+
+        final BridgeHttp[] seats = {seat(), seat()};
+        for (int i = 0; i < 2; i++) {
+            final BridgeHttp http = seats[i];
+            http.post("/connect", BridgeHttp.body("host", "127.0.0.1", "port", port, "name", variant.name() + i));
+            AgentGameTest.waitFor("seat " + i + " takes a lobby slot", 20_000, () -> http.get("/status").getAsJsonObject("lobby").get("mySlot").getAsInt() >= 0);
+        }
+
+        final SequenceDraft draft = SequenceDraft.fromCube(variant, CUBE);
+        assertEquals(draft.getNumRounds(), variant.packs);
+        lobby.createEvent(EventFormat.BOOSTER_DRAFT);
+        assertTrue(lobby.configureEvent(LimitedPoolType.Custom, draft, 120, 0));
+        assertNotNull(lobby.startDraftEvent());
+
+        final List<Sent> sent = new ArrayList<>();
+        final List<List<String>> kept = List.of(new ArrayList<>(), new ArrayList<>());
+        final int[] draftSeat = {-1, -1};
+        final long deadline = System.currentTimeMillis() + 240_000;
+        while (!(pooled(seats[0]) && pooled(seats[1]))) {
+            assertTrue(System.currentTimeMillis() < deadline, "the draft ends: " + sent.size() + " picks so far");
+            boolean picked = false;
+            for (int i = 0; i < 2; i++) {
+                final JsonObject pack = seats[i].get("/draft/pack");
+                if (!pack.get("pickPending").getAsBoolean()) {
+                    continue;
+                }
+                draftSeat[i] = pack.get("seatIndex").getAsInt();
+                final int packNumber = pack.get("packNumber").getAsInt();
+                final int packSize = pack.get("packSize").getAsInt();
+                final String card = pack.getAsJsonArray("pack").get(0).getAsJsonObject().get("name").getAsString();
+                final JsonObject answer = seats[i].post("/draft/pick", BridgeHttp.body("card", "0", "at", pack.get("at").getAsString()));
+                assertFalse(answer.has("stale"), "the pick is from the waiting pack: " + answer);
+                sent.add(new Sent(draftSeat[i], packNumber, packSize, card));
+                if (!variant.burns(variant.packSize - packSize)) {
+                    kept.get(i).add(card);
+                }
+                picked = true;
+            }
+            if (!picked) {
+                Thread.sleep(20);
+            }
+        }
+        assertTrue(lobby.getDraftHost().isFinished());
+        // Forge leaves the event in DRAFTING, where a seat that leaves is kept for a reconnect. A host moves it on.
+        lobby.getCurrentEvent().setPhase(EventPhase.POOL_DISTRIBUTION);
+
+        // Every pack went through its steps in order, starting with the seat whose turn it was to go first.
+        assertEquals(sent.size(), variant.packs * variant.steps(), "picks in the draft");
+        for (int n = 0; n < sent.size(); n++) {
+            final Sent s = sent.get(n);
+            final int pack = n / variant.steps();
+            final int step = n % variant.steps();
+            final int starter = pack % 2;
+            assertEquals(s.packNumber(), pack + 1, "pack number at pick " + n + ": " + s);
+            assertEquals(s.packSize(), variant.packSize - step, "cards in the pack at pick " + n + ": " + s);
+            assertEquals(s.seat(), variant.first(step) ? starter : 1 - starter, "the seat at pick " + n + ": " + s);
+        }
+
+        // Each pool is the cards that seat picked, without the ones it burned.
+        final List<String> all = new ArrayList<>();
+        for (int i = 0; i < 2; i++) {
+            final JsonObject pool = seats[i].get("/draft/pool");
+            final List<String> names = new ArrayList<>();
+            for (final JsonElement c : pool.getAsJsonArray("cards")) {
+                names.add(c.getAsJsonObject().get("name").getAsString());
+            }
+            assertEquals(sorted(names), sorted(kept.get(i)), "the pool of seat " + i);
+            assertEquals(pool.get("size").getAsInt(), kept.get(i).size());
+            boolean tagged = false;
+            for (final JsonElement t : pool.getAsJsonArray("tags")) {
+                tagged |= t.getAsString().startsWith("eventId");
+            }
+            assertTrue(tagged, "event tags: " + pool.getAsJsonArray("tags"));
+            all.addAll(names);
+        }
+        int keptPerPack = 0;
+        for (int step = 0; step < variant.steps(); step++) {
+            keptPerPack += variant.burns(step) ? 0 : 1;
+        }
+        assertEquals(all.size(), variant.packs * keptPerPack, "cards drafted by the two seats");
+    }
+
+    @Test
+    public void aCubeThatIsTooSmallOrUnknownIsRefused() {
+        assertThrows(IllegalArgumentException.class, () -> SequenceDraft.fromCube(SequenceDraft.Variant.GLIMPSE, "No Such Cube"));
+        assertThrows(IllegalArgumentException.class, () -> new SequenceDraft(SequenceDraft.Variant.GLIMPSE, List.of(), "empty"));
+        assertEquals(SequenceDraft.Variant.named("double rochester"), SequenceDraft.Variant.DOUBLE_ROCHESTER);
+        assertEquals(SequenceDraft.Variant.named("Double-Rochester"), SequenceDraft.Variant.DOUBLE_ROCHESTER);
+        assertThrows(IllegalArgumentException.class, () -> SequenceDraft.Variant.named("grid"));
+    }
+
+    private static boolean pooled(final BridgeHttp seat) throws Exception {
+        return seat.get("/status").getAsJsonObject("draft").get("poolReceived").getAsBoolean();
+    }
+
+    private static List<String> sorted(final List<String> names) {
+        final List<String> copy = new ArrayList<>(names);
+        Collections.sort(copy);
+        return copy;
+    }
+
+    private BridgeHttp seat() throws Exception {
+        final AgentBridge bridge = new AgentBridge();
+        bridge.start(0);
+        bridges.add(bridge);
+        return new BridgeHttp(bridge.port());
+    }
+}

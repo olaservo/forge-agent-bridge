@@ -47,7 +47,7 @@ import forge.util.NameGenerator;
  * the seats, as Forge's desktop host does from its Limited lobby, and the matches are played with the decks
  * built from its pools. Run it like {@link AgentMain}, from the folder that holds Forge's {@code res}:
  * {@code java -cp <this jar><path separator><forge jar> forge.agent.MatchHost [--port N] [--seats N] [--games N] [--ai N] [--ai-deck <file or name>]... [--limited]
- * [--draft | --sealed] [--set CODE | --cube NAME | --pool TYPE] [--choose TEXT]... [--pod N] [--timer SECONDS] [--grace SECONDS]
+ * [--draft | --sealed] [--set CODE | --cube NAME | --pool TYPE] [--choose TEXT]... [--variant NAME] [--pod N] [--timer SECONDS] [--grace SECONDS]
  * [--copilot <seat name>] [--copilot-port N] [--exit-with-parent]}.
  */
 public final class MatchHost {
@@ -97,8 +97,8 @@ public final class MatchHost {
         if (problem != null) {
             throw new IllegalArgumentException(problem);
         }
-        if (event != null && event.pod != 0 && event.pod < seats) {
-            throw new IllegalArgumentException("--pod " + event.pod + " is smaller than the " + seats + " seats");
+        if (event != null && event.seatsProblem(seats) != null) {
+            throw new IllegalArgumentException(event.seatsProblem(seats));
         }
         this.port = port;
         this.seats = seats;
@@ -171,8 +171,8 @@ public final class MatchHost {
             System.exit(2);
         }
         String aiProblem = aiProblem(seats, limited, ai, aiDecks.size(), event != null);
-        if (aiProblem == null && event != null && event.pod != 0 && event.pod < seats) {
-            aiProblem = "--pod " + event.pod + " is smaller than the " + seats + " seats";
+        if (aiProblem == null && event != null) {
+            aiProblem = event.seatsProblem(seats);
         }
         if (aiProblem != null) {
             System.err.println("[match-host] " + aiProblem);
@@ -321,6 +321,10 @@ public final class MatchHost {
 
     /** The draft with its product, pod size and pick rule, before any seat is in it. */
     private BoosterDraft buildDraft() {
+        if (event.variant != null) {
+            // Dealt from the cube here, with two seats and its own rule for who picks.
+            return SequenceDraft.fromCube(event.variant, event.answers.get(0));
+        }
         final BoosterDraft draft = BoosterDraft.createDraftForNetwork(event.poolType());
         if (draft == null) {
             throw new IllegalArgumentException("Forge could not set up the draft. " + script.problem());
@@ -336,6 +340,7 @@ public final class MatchHost {
         final NetworkEvent e = lobby.getCurrentEvent();
         return "MATCH_HOST_EVENT format=" + event.formatName() + " id=" + e.getEventId()
                 + (e.getDraft() == null ? "" : " pod=" + e.getDraft().getPodSize() + " timer=" + e.getPickTimerSeconds())
+                + (event.variant == null ? "" : " variant=" + event.variant.option())
                 + " product=" + e.getProductDescription();
     }
 
@@ -346,11 +351,15 @@ public final class MatchHost {
         if (e.getDraft() == null) {
             return "This lobby hosts a sealed event, " + e.getProductDescription() + "." + start;
         }
+        final String clock = e.getPickTimerSeconds() > 0 ? " Each pick has " + e.getPickTimerSeconds() + " seconds." : " Picks have no clock.";
+        if (e.getDraft() instanceof SequenceDraft sequence) {
+            return "This lobby hosts a two-player draft, " + e.getProductDescription() + ". " + sequence.variant().rules() + clock + start;
+        }
         final int pod = e.getDraft().getPodSize();
         final int drafters = pod - seats;
         return "This lobby hosts a booster draft, " + e.getProductDescription() + ", in a pod of " + pod + "."
                 + (drafters > 0 ? " Forge's AI drafts in " + drafters + " seat" + (drafters == 1 ? "" : "s") + " and does not play afterwards." : "")
-                + (e.getPickTimerSeconds() > 0 ? " Each pick has " + e.getPickTimerSeconds() + " seconds." : " Picks have no clock.")
+                + clock
                 + start;
     }
 

@@ -133,6 +133,19 @@ The product is one of:
 - `--cube <name>`: a cube, by the `Name` of its `.draft` file in Forge's `res/draft`. For sealed the name is that of a `.sealed` file in `res/sealed`.
 - `--pool <type>` with one `--choose <text>` for each choice Forge then asks for, in order. The types are Forge's own: `full` (every card in Forge), `block`, `fantasy`, `cube`, `chaos` (draft only), `cubecobra` and `prerelease` (sealed only). For `block` the choices are the block's name and then the packs, as `DKA/ISD/ISD` for a draft. For `chaos` it is the theme, for `cubecobra` the cube's id or URL, and for sealed from `full` the number of boosters.
 
+With `--variant <name>` and `--cube <name>` the draft is a two-player draft from one pack at a time, dealt from the cube: `rochester`, `glimpse`, `double-rochester` or `pancake`. The pod is the two seats, which are two players or one player and `--ai 1`.
+
+```
+... forge.agent.MatchHost --port 36743 --seats 2 --draft --cube "Best of Innistrad" --variant glimpse
+```
+
+- `SequenceDraft` holds the rules. It is a `BoosterDraft` that Forge's lobby runs as it runs a booster draft, so a seat is sent the pack when it is its turn and picks one card, in a Forge client or through the bridge. When the next card is the same seat's, it is sent the same pack again with one card fewer.
+- The cube's cards other than basic lands are shuffled and the draft's number dealt: 90 for Rochester (6 packs of 15), 88 for Glimpse (22 of 4), 84 for Double Rochester (12 of 7), 198 for Pancake (18 of 11). A cube with fewer stops the host with exit code 2. A card the cube lists twice is dealt as two cards.
+- In Pancake a seat picks the two cards it burns like any others. The host takes them out of its pool when the draft ends, so a Forge client lists them among the seat's picks until then. Forge's AI does not know a pick is a burn, and burns the cards it rates highest.
+- Each player who joins is told the rules in chat, and the `MATCH_HOST_EVENT` line has ` variant=<name>` before the product.
+- `scripts/two-player-draft.ps1 -Variant glimpse -Cube "Best of Innistrad"` runs this host on Windows for two people in Forge clients, with `-Ai` for one person against Forge's AI. It takes Forge's folder from `-ForgeHome` or `FORGE_HOME` and the jar from `-BridgeJar`, `FORGE_BRIDGE_JAR` or `target`.
+- `AgentSequenceDraftTest` drafts all four with two bridge seats and checks who was sent each pack and what each pool holds. `AgentHostedEventTest` drafts Glimpse against an AI seat on this host and starts the match. A Forge client has not drafted one.
+
 Forge asks for a product in dialogs. The host answers them from these options and shows none. A choice Forge does not offer stops the host with exit code 2 and a line that names the dialog and lists what it offered, so the list of cubes or themes can be read from a first try with a wrong name.
 
 - `--pod <n>` is the number of drafters, 2 to 8 and at least `--seats`. Forge's AI drafts in the seats no player takes and does not play afterwards. Without it the pod is the size Forge recommends for the product, 8 for most, or `--seats` if that is more.

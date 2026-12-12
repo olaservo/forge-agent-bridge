@@ -30,9 +30,17 @@ final class HostEvent {
     final int timer;
     /** Seconds a seat that lost its connection has to come back before the host picks for it. */
     final int grace;
+    /** A two-player draft from one pack at a time, dealt from the cube that is the first answer. Null for a booster draft. */
+    final SequenceDraft.Variant variant;
 
     HostEvent(final EventFormat format, final String pool, final List<String> answers, final String set,
             final int pod, final int timer, final int grace) {
+        this(format, pool, answers, set, pod, timer, grace, null);
+    }
+
+    HostEvent(final EventFormat format, final String pool, final List<String> answers, final String set,
+            final int pod, final int timer, final int grace, final SequenceDraft.Variant variant) {
+        this.variant = variant;
         this.format = format;
         this.pool = checkedPool(pool, format);
         this.answers = List.copyOf(answers);
@@ -60,6 +68,7 @@ final class HostEvent {
         String pool = null;
         String set = null;
         String cube = null;
+        SequenceDraft.Variant variant = null;
         final List<String> answers = new ArrayList<>();
         int pod = 0;
         int timer = 0;
@@ -76,6 +85,7 @@ final class HostEvent {
                     case "--pool" -> pool = args[++i];
                     case "--set" -> set = args[++i];
                     case "--cube" -> cube = args[++i];
+                    case "--variant" -> variant = SequenceDraft.Variant.named(args[++i]);
                     case "--choose" -> answers.add(args[++i]);
                     case "--pod" -> pod = Integer.parseInt(args[++i]);
                     case "--timer" -> timer = Integer.parseInt(args[++i]);
@@ -89,7 +99,7 @@ final class HostEvent {
         }
         if (format == null) {
             if (eventOption) {
-                throw new IllegalArgumentException("--pool, --set, --cube, --choose, --pod, --timer and --grace go with --draft or --sealed");
+                throw new IllegalArgumentException("--pool, --set, --cube, --variant, --choose, --pod, --timer and --grace go with --draft or --sealed");
             }
             return null;
         }
@@ -122,7 +132,16 @@ final class HostEvent {
         if (timer < 0 || grace < 0) {
             throw new IllegalArgumentException("--timer and --grace take 0 or more seconds");
         }
-        return new HostEvent(format, pool, answers, set, pod, timer, grace);
+        if (variant != null) {
+            if (format != EventFormat.BOOSTER_DRAFT || cube == null || answers.size() > 1) {
+                throw new IllegalArgumentException("--variant goes with --draft and --cube <name>, and takes no --choose: the draft is dealt from the cube");
+            }
+            if (pod != 0 && pod != 2) {
+                throw new IllegalArgumentException("--variant " + variant.title + " is a draft for two seats, got --pod " + pod);
+            }
+            pod = 2;
+        }
+        return new HostEvent(format, pool, answers, set, pod, timer, grace, variant);
     }
 
     private static String checkedPool(final String name, final EventFormat format) {
@@ -137,6 +156,17 @@ final class HostEvent {
             throw new IllegalArgumentException("--pool chaos is for a draft");
         }
         return pool;
+    }
+
+    /** Why this event cannot be hosted for that many seats, or null. */
+    String seatsProblem(final int seats) {
+        if (variant != null && seats > 2) {
+            return "--variant " + variant.title + " is a draft for two seats, got --seats " + seats;
+        }
+        if (pod != 0 && pod < seats) {
+            return "--pod " + pod + " is smaller than the " + seats + " seats";
+        }
+        return null;
     }
 
     /** Forge's pool type. Its names are translated text, so this needs Forge's model loaded. */
@@ -157,6 +187,10 @@ final class HostEvent {
      * Forge's block list, so this needs the card database. A set in no block is an IllegalArgumentException.
      */
     DialogScript script() {
+        if (variant != null) {
+            // SequenceDraft reads the cube itself, and Forge asks nothing.
+            return new DialogScript(List.of(), null);
+        }
         if (set == null) {
             return new DialogScript(answers, null);
         }
