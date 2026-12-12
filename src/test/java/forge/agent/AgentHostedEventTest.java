@@ -13,6 +13,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
+import org.testng.annotations.AfterClass;
 import org.testng.annotations.AfterMethod;
 import org.testng.annotations.BeforeClass;
 import org.testng.annotations.Test;
@@ -27,6 +28,7 @@ import forge.game.zone.ZoneType;
 import forge.gamemodes.match.HostedMatch;
 import forge.gamemodes.match.LobbySlotType;
 import forge.gamemodes.net.EventFormat;
+import forge.gamemodes.net.server.FServerManager;
 import forge.gamemodes.net.server.ServerGameLobby;
 import forge.gui.GuiBase;
 
@@ -35,6 +37,12 @@ import forge.gui.GuiBase;
  * its own. Ports are picked free at run time.
  */
 public class AgentHostedEventTest {
+
+    private static final String OTHER_DECK = String.join("\n",
+            "[metadata]",
+            "Name=Not From The Event",
+            "[Main]",
+            "40 Forest");
 
     private MatchHost host;
     private ServerGameLobby lobby;
@@ -46,6 +54,11 @@ public class AgentHostedEventTest {
     @BeforeClass
     public void initializeModel() {
         RiggedMatch.initializeModel();
+    }
+
+    @AfterClass(alwaysRun = true)
+    public void stopPickers() {
+        pickers.shutdownNow();
     }
 
     @AfterMethod(alwaysRun = true)
@@ -124,7 +137,8 @@ public class AgentHostedEventTest {
 
     /**
      * A seat that drops during the draft and stays away. Forge picks for it and keeps its slot, and the host
-     * opens the slot when the draft ends, so the seat that stayed is not left waiting on it.
+     * opens the slot when the draft ends, so the seat that stayed is not left waiting on it. When the drafter
+     * comes back under the same name it joins as a new player.
      */
     @Test(timeOut = 300_000)
     public void aDrafterWhoDroppedLosesTheSlotWhenTheDraftEnds() throws Exception {
@@ -143,6 +157,40 @@ public class AgentHostedEventTest {
                 () -> lobby.getSlot(1).getType() == LobbySlotType.OPEN && chat(stays).contains("DropBot was not connected when the draft ended"));
         assertEquals(lobby.getSlot(0).getType(), LobbySlotType.REMOTE);
         assertFalse(lobby.getSlot(0).isReady(), "the seat that stayed is unreadied with its pool");
+
+        drops.post("/sit", BridgeHttp.body("port", hostPort, "name", "DropBot"));
+        AgentGameTest.waitFor("the drafter who comes back takes the open slot as a new player", 10_000,
+                () -> lobby.getSlot(1).getType() == LobbySlotType.REMOTE && FServerManager.getInstance().getClientBySlotIndex(1) != null);
+    }
+
+    /**
+     * One seat and one Forge AI seat draft in a pod of two. The AI plays the deck it builds from its picks.
+     * A deck that is not from the event is refused.
+     */
+    @Test(timeOut = 300_000)
+    public void aSeatDraftsAgainstTheHostsAiAndPlaysIt() throws Exception {
+        host(2, 1, new HostEvent(EventFormat.BOOSTER_DRAFT, "block", List.of(), "M11", 2, 0, 0));
+        final BridgeHttp seat = seat();
+        seat.post("/sit", BridgeHttp.body("port", hostPort, "name", "DraftBot"));
+        seat.post("/lobby/ready", BridgeHttp.body("ready", true));
+        assertEquals(draft(seat), 45, "three packs of 15 between two drafters");
+        AgentGameTest.waitFor("the AI slot has the deck it built", 10_000, () -> lobby.getSlot(1).getDeck() != null);
+        assertTrue(lobby.getSlot(1).getDeck().getMain().countAll() >= 40, "the AI's deck is a Limited deck");
+        AgentGameTest.waitFor("the host unreadies the seat", 10_000, () -> !lobby.getSlot(0).isReady());
+
+        seat.post("/lobby/deck", BridgeHttp.body("dck", OTHER_DECK));
+        seat.post("/lobby/ready", BridgeHttp.body("ready", true));
+        AgentGameTest.waitFor("a deck that is not from the event is refused", 10_000, () -> chat(seat).contains("is not from this event"));
+        assertTrue(lobby.getHostedMatch() == null, "no match with a deck that is not from the event");
+
+        buildDeck(seat);
+        seat.post("/lobby/ready", BridgeHttp.body("ready", true));
+        inGame(seat);
+        assertEquals(lobby.getHostedMatch().getGame().getPlayers().size(), 2);
+        seat.post("/game/act", BridgeHttp.body("action", "concede", "id", null));
+        AgentGameTest.waitFor("the game ends on the concession", 30_000, () -> seat.get("/game").get("gameOver").getAsBoolean());
+        seat.post("/game/act", BridgeHttp.body("action", "quit", "id", null));
+        AgentGameTest.waitFor("the host ends the match", 30_000, () -> lobby.getHostedMatch() == null);
     }
 
     /** One seat and one Forge AI seat open sealed pools, and the AI plays the deck it builds from its own. */
@@ -182,6 +230,14 @@ public class AgentHostedEventTest {
         }
         assertNull(((AgentGuiBase) GuiBase.getInterface()).script);
         try {
+            new MatchHost(RiggedMatch.freePort(), 2, false, 1, 0, List.of(),
+                    new HostEvent(EventFormat.BOOSTER_DRAFT, "cube", List.of("/"), null, 0, 0, 120)).open();
+            throw new AssertionError("an answer of a slash alone is refused");
+        } catch (final IllegalArgumentException e) {
+            assertTrue(e.getMessage().contains("\"/\" is not among Forge's choices"), e.getMessage());
+        }
+        assertNull(((AgentGuiBase) GuiBase.getInterface()).script);
+        try {
             new HostEvent(EventFormat.BOOSTER_DRAFT, "block", List.of(), "NOSET", 0, 0, 120).script();
             throw new AssertionError("a set in no block is refused");
         } catch (final IllegalArgumentException e) {
@@ -205,6 +261,7 @@ public class AgentHostedEventTest {
                 new String[] {"--draft", "--sealed", "--set", "M11"},
                 new String[] {"--draft", "--set", "M11", "--cube", "Best of Innistrad"},
                 new String[] {"--draft", "--set", "M11", "--pod", "9"},
+                new String[] {"--draft", "--set", "M11", "--choose", "M10/M11/M11"},
                 new String[] {"--sealed", "--set", "M11", "--pod", "4"},
                 new String[] {"--draft", "--pool", "prerelease"},
                 new String[] {"--draft", "--pool", "lots"})) {
@@ -214,6 +271,12 @@ public class AgentHostedEventTest {
             } catch (final IllegalArgumentException e) {
                 assertFalse(e.getMessage().isEmpty());
             }
+        }
+        try {
+            new MatchHost(36743, 9, false);
+            throw new AssertionError("more seats than a Forge lobby holds are refused");
+        } catch (final IllegalArgumentException e) {
+            assertTrue(e.getMessage().contains("--seats takes 2 to 8"), e.getMessage());
         }
         assertTrue(MatchHost.aiProblem(2, true, 1, 0, true) == null, "an AI seat is allowed in an event");
         assertTrue(MatchHost.aiProblem(2, true, 1, 1, true).contains("--ai-deck"), "an AI seat in an event takes no deck");

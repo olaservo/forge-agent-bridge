@@ -107,6 +107,11 @@ final class HostEvent {
             if (pool != null && !"block".equalsIgnoreCase(pool)) {
                 throw new IllegalArgumentException("--set goes with --pool block");
             }
+            if (!answers.isEmpty()) {
+                // The one choice Forge asks for after the block is the packs, and --choose would answer it with other sets.
+                throw new IllegalArgumentException("--choose is not for --set, where every pack is from the set. For other packs give --pool block, "
+                        + "a --choose with the block's name and a --choose with the packs");
+            }
             pool = "block";
         }
         if (pool == null) {

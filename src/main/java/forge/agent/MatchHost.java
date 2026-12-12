@@ -24,6 +24,7 @@ import forge.gamemodes.match.LobbySlotType;
 import forge.gamemodes.net.EventParticipant;
 import forge.gamemodes.net.EventPhase;
 import forge.gamemodes.net.NetworkEvent;
+import forge.gamemodes.net.draft.BoosterDraftHost;
 import forge.gamemodes.net.event.MessageEvent;
 import forge.gamemodes.net.event.UpdateLobbyPlayerEvent;
 import forge.gamemodes.net.server.FServerManager;
@@ -95,6 +96,9 @@ public final class MatchHost {
 
     /** @param event a draft or sealed event to run before the matches, or null. With one the lobby is a Limited lobby. */
     MatchHost(final int port, final int seats, final boolean limited, final int games, final int ai, final List<String> aiDecks, final HostEvent event) {
+        if (seats < 2 || seats > MAX_SEATS) {
+            throw new IllegalArgumentException("--seats takes 2 to " + MAX_SEATS + ", got " + seats);
+        }
         final String problem = aiProblem(seats, limited, ai, aiDecks.size(), event != null);
         if (problem != null) {
             throw new IllegalArgumentException(problem);
@@ -214,7 +218,13 @@ public final class MatchHost {
                 + (event == null ? "" : " event=" + event.formatName())
                 + (host.copilot == null ? "" : host.copilot.readyLine()));
         System.out.flush();
-        host.run();
+        try {
+            host.run();
+        } catch (final RuntimeException e) {
+            // run() has closed the host. Forge's network threads would keep the process alive.
+            System.err.println("[match-host] stopped: " + e);
+            System.exit(1);
+        }
     }
 
     /**
@@ -328,6 +338,7 @@ public final class MatchHost {
             throw new IllegalArgumentException("Forge did not ask for these choices: " + String.join("; ", script.unused())
                     + ". It set up " + lobby.getCurrentEvent().getProductDescription() + ".");
         }
+        script.setUpDone();
     }
 
     /** The draft with its product, pod size and pick rule, before any seat is in it. */
@@ -335,6 +346,10 @@ public final class MatchHost {
         final BoosterDraft draft = BoosterDraft.createDraftForNetwork(event.poolType());
         if (draft == null) {
             throw new IllegalArgumentException("Forge could not set up the draft. " + script.problem());
+        }
+        if (draft.getNumRounds() == 0) {
+            // Forge returns a draft with no packs when it finds no cube to offer.
+            throw new IllegalArgumentException("Forge set up a draft with no packs. " + script.problem());
         }
         final int pod = event.pod != 0 ? event.pod : Math.max(draft.getPodSize(), seats);
         draft.setPodSize(pod);
@@ -412,7 +427,12 @@ public final class MatchHost {
             final LobbySlot slot = lobby.getSlot(i);
             if (slot.getType() == LobbySlotType.REMOTE && server.getClientBySlotIndex(i) == null) {
                 final String name = slot.getName();
-                lobby.disconnectPlayer(i);
+                // Forge keeps the lost client under its name and gives a login with that name the old slot
+                // back, whoever holds the slot by then. Its /skipreconnect drops that record and opens the slot.
+                server.handleCommand("/skipreconnect " + name);
+                if (lobby.getSlot(i).getType() == LobbySlotType.REMOTE) {
+                    lobby.disconnectPlayer(i);
+                }
                 say(name + " was not connected when the draft ended and has no pool. The slot is open again.");
             }
         }
@@ -473,8 +493,12 @@ public final class MatchHost {
             if (stopped) {
                 return;
             }
-            // The draft reads finished just before Forge sends the pools (BoosterDraftHost.addFinishDraft), so
-            // the lobby changes below wait a moment for them to go out first.
+            // The draft reads finished before Forge has built the pools (BoosterDraftHost.addFinishDraft). It
+            // builds them holding the draft host's lock and sends them as it lets go, so the lobby changes
+            // below wait for the lock and then a moment for the sends.
+            synchronized (lobby.getDraftHost()) {
+                log("draft finished");
+            }
             Thread.sleep(POLL_MILLIS);
             // Forge 2.0.16 leaves a finished draft in the phase DRAFTING, and while it reads that a player who
             // leaves keeps the slot for a reconnect that the draft no longer waits for (FServerManager.channelInactive).
@@ -530,7 +554,13 @@ public final class MatchHost {
     /** Runs the event if there is one, then starts a match each time the seats are ready, until {@link #close}. */
     void run() throws InterruptedException {
         if (event != null) {
-            runEvent();
+            try {
+                runEvent();
+            } catch (final RuntimeException e) {
+                // No lobby is left open that nothing drives.
+                close();
+                throw e;
+            }
         }
         // After a match, the seats still read as ready until they leave it, so the next match waits for one to unready.
         boolean played = false;
@@ -569,6 +599,11 @@ public final class MatchHost {
         if (copilot != null) {
             copilot.stop();
         }
+        // A draft that is still running has pick and grace clocks of its own, which stopServer leaves running.
+        final BoosterDraftHost draftHost = lobby == null ? null : lobby.getDraftHost();
+        if (draftHost != null) {
+            draftHost.shutdown();
+        }
         server.stopServer();
         releaseDialogs();
     }
@@ -583,14 +618,18 @@ public final class MatchHost {
     /**
      * True when every slot holds a ready player with a deck the lobby accepts. Forge asks about a deck that
      * breaks the rules in a dialog, so such a deck is refused in chat here and never reaches that check.
-     * After an event a slot a player has left does not count, and two seats are enough: Forge starts a match
-     * between the slots that are taken (GameLobby.startGame).
+     * After an event a slot a player has left does not count, and two seats with a player among them are
+     * enough: Forge starts a match between the slots that are taken (GameLobby.startGame). A player's deck
+     * then has to carry the event's id, as the pool Forge sent does and a deck built from it keeps. That is
+     * what Forge's desktop lobby lists for an event (VLobby.updateEventDeckList). The cards are not checked.
      */
     private boolean seatsReady() {
         final DeckFormat format = format();
         final boolean enforce = FModel.getPreferences().getPrefBoolean(FPref.ENFORCE_DECK_LEGALITY);
+        final String eventTag = eventOver ? "eventId:" + lobby.getCurrentEvent().getEventId() : null;
         boolean ready = true;
         int taken = 0;
+        int players = 0;
         for (int i = 0; i < lobby.getNumberOfSlots(); i++) {
             final LobbySlot slot = lobby.getSlot(i);
             if (slot.getType() == LobbySlotType.AI) {
@@ -605,6 +644,7 @@ public final class MatchHost {
                 continue;
             }
             taken++;
+            players++;
             final Deck deck = slot.getDeck();
             if (!slot.isReady()) {
                 deckless.remove(i);
@@ -618,6 +658,13 @@ public final class MatchHost {
                 ready = false;
                 continue;
             }
+            if (eventTag != null && !deck.getTags().contains(eventTag)) {
+                if (refused.put(i, deck) != deck) {
+                    say(slot.getName() + "'s deck " + deck.getName() + " is not from this event. Choose the deck built from the event's pool.");
+                }
+                ready = false;
+                continue;
+            }
             final String problem = enforce ? format.getDeckConformanceProblem(deck) : null;
             if (problem != null) {
                 if (refused.put(i, deck) != deck) {
@@ -626,7 +673,7 @@ public final class MatchHost {
                 ready = false;
             }
         }
-        return ready && taken >= 2;
+        return ready && taken >= 2 && players >= 1;
     }
 
     /**
