@@ -21,6 +21,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
+import forge.deck.DeckSection;
 import forge.game.Game;
 import forge.game.player.Player;
 import forge.game.zone.ZoneType;
@@ -28,7 +29,10 @@ import forge.gamemodes.match.HostedMatch;
 import forge.gamemodes.match.LobbySlotType;
 import forge.gamemodes.net.EventFormat;
 import forge.gamemodes.net.server.ServerGameLobby;
+import forge.gamemodes.limited.LimitedPlayer;
 import forge.gui.GuiBase;
+import forge.item.PaperCard;
+import forge.item.PaperCardPredicates;
 
 /**
  * {@link MatchHost} running a draft and a sealed event before its matches, with bridge seats and no seat of
@@ -197,6 +201,29 @@ public class AgentHostedEventTest {
         AgentGameTest.waitFor("the game ends on the concession", 30_000, () -> seat.get("/game").get("gameOver").getAsBoolean());
         seat.post("/game/act", BridgeHttp.body("action", "quit", "id", null));
         AgentGameTest.waitFor("the host ends the match", 30_000, () -> lobby.getHostedMatch() == null);
+    }
+
+    /** Forge's AI burns in Pancake as a seat does: its pool and the deck it builds are without the cards it burned. */
+    @Test(timeOut = 300_000)
+    public void theHostsAiBurnsItsCardsInPancake() throws Exception {
+        host(2, 1, new HostEvent(EventFormat.BOOSTER_DRAFT, "cube", List.of("Cube Tutor 720"), null, 2, 0, 0, SequenceDraft.Variant.PANCAKE));
+        final BridgeHttp seat = seat();
+        seat.post("/sit", BridgeHttp.body("port", hostPort, "name", "PancakeBot"));
+        AgentGameTest.waitFor("the seat is told the rules of the draft", 10_000, () -> chat(seat).contains("Pancake draft, 18 packs of 11 cards"));
+        seat.post("/lobby/ready", BridgeHttp.body("ready", true));
+        assertEquals(draft(seat), 63, "three cards from the packs it starts and four from the others, burns among them");
+        assertEquals(seat.get("/draft/pool").get("size").getAsInt(), 45);
+        for (final LimitedPlayer drafter : lobby.getCurrentEvent().getDraft().getAllPlayers()) {
+            assertEquals(drafter.getDeck().get(DeckSection.Sideboard).countAll(), 45, "the pool of " + drafter.getName() + " has no burned card");
+        }
+        AgentGameTest.waitFor("the AI slot has the deck it built", 10_000, () -> lobby.getSlot(1).getDeck() != null);
+        int drafted = 0;
+        for (final Map.Entry<PaperCard, Integer> card : lobby.getSlot(1).getDeck().getAllCardsInASinglePool()) {
+            if (!PaperCardPredicates.IS_BASIC_LAND.test(card.getKey())) {
+                drafted += card.getValue();
+            }
+        }
+        assertEquals(drafted, 45, "the AI's deck and sideboard are the 45 cards it kept");
     }
 
     @Test
