@@ -122,6 +122,29 @@ public class AgentHostedEventTest {
         endMatch(seats.get(0), seats.get(1));
     }
 
+    /**
+     * A seat that drops during the draft and stays away. Forge picks for it and keeps its slot, and the host
+     * opens the slot when the draft ends, so the seat that stayed is not left waiting on it.
+     */
+    @Test(timeOut = 300_000)
+    public void aDrafterWhoDroppedLosesTheSlotWhenTheDraftEnds() throws Exception {
+        host(2, 0, new HostEvent(EventFormat.BOOSTER_DRAFT, "block", List.of(), "M11", 2, 0, 0));
+        final BridgeHttp stays = seat();
+        final BridgeHttp drops = seat();
+        stays.post("/sit", BridgeHttp.body("port", hostPort, "name", "StayBot"));
+        drops.post("/sit", BridgeHttp.body("port", hostPort, "name", "DropBot"));
+        stays.post("/lobby/ready", BridgeHttp.body("ready", true));
+        drops.post("/lobby/ready", BridgeHttp.body("ready", true));
+        AgentGameTest.waitFor("the draft starts", 20_000, () -> drops.get("/status").getAsJsonObject("draft").get("pickPending").getAsBoolean());
+        drops.post("/disconnect", new JsonObject());
+
+        assertTrue(draft(stays) > 0, "the seat that stayed drafts to the end");
+        AgentGameTest.waitFor("the host opens the slot of the drafter who dropped", 10_000,
+                () -> lobby.getSlot(1).getType() == LobbySlotType.OPEN && chat(stays).contains("DropBot was not connected when the draft ended"));
+        assertEquals(lobby.getSlot(0).getType(), LobbySlotType.REMOTE);
+        assertFalse(lobby.getSlot(0).isReady(), "the seat that stayed is unreadied with its pool");
+    }
+
     /** One seat and one Forge AI seat open sealed pools, and the AI plays the deck it builds from its own. */
     @Test(timeOut = 300_000)
     public void aSeatPlaysSealedAgainstTheHostsAi() throws Exception {

@@ -104,7 +104,7 @@ Off by default. With `--auto-join <host>:<port>` the bridge checks the host's po
 java -Djava.awt.headless=true -Dfile.encoding=UTF-8 -Dio.netty.tryReflectionSetAccessible=true -Xmx2048m -cp "<bridge jar>;<forge jar>" forge.agent.MatchHost --port 36743 --seats 2
 ```
 
-It prints `MATCH_HOST_READY port=36743 games=1` once the card database has loaded. `--seats` is the number of players, 2 by default. `--limited` puts the lobby in Limited mode, for 40-card decks. `--games` is the games per match: 1 by default, or 3 or 5 for the best of that many. Without it the host sets 1 whatever the machine's Forge preference says, and Forge's own default there is 3. `--exit-with-parent` works as it does for the bridge.
+It prints `MATCH_HOST_READY port=36743 games=1` once the card database has loaded. `--seats` is the number of players, 2 by default and 8 at most. `--limited` puts the lobby in Limited mode, for 40-card decks. `--games` is the games per match: 1 by default, or 3 or 5 for the best of that many. Without it the host sets 1 whatever the machine's Forge preference says, and Forge's own default there is 3. `--exit-with-parent` works as it does for the bridge.
 
 Forge 2.0.16 takes the games per match from the preference `UI_MATCHES_PER_GAME` of the machine that hosts (`HostedMatch.getDefaultRules`). The host sets it for its own process and does not save the preferences file. After a game that does not decide the match, the next game starts when every seat has sent `continue`, as it does when each player of a Forge client presses Next Game.
 
@@ -133,7 +133,7 @@ The product is one of:
 - `--cube <name>`: a cube, by the `Name` of its `.draft` file in Forge's `res/draft`. For sealed the name is that of a `.sealed` file in `res/sealed`.
 - `--pool <type>` with one `--choose <text>` for each choice Forge then asks for, in order. The types are Forge's own: `full` (every card in Forge), `block`, `fantasy`, `cube`, `chaos` (draft only), `cubecobra` and `prerelease` (sealed only). For `block` the choices are the block's name and then the packs, as `DKA/ISD/ISD` for a draft. For `chaos` it is the theme, for `cubecobra` the cube's id or URL, and for sealed from `full` the number of boosters.
 
-Forge asks for a product in dialogs. The host answers them from these options and shows none. A choice Forge does not offer stops the host with exit code 2 and a line that names the dialog and lists what it offered, so the list of cubes or themes can be read from a first try with a wrong name.
+Forge asks for a product in dialogs. The host answers them from these options and shows none. A choice Forge does not offer stops the host with exit code 2 and a line that names the dialog and lists up to 12 of the choices it offered, those that contain the given text first.
 
 - `--pod <n>` is the number of drafters, 2 to 8 and at least `--seats`. Forge's AI drafts in the seats no player takes and does not play afterwards. Without it the pod is the size Forge recommends for the product, 8 for most, or `--seats` if that is more.
 - `--timer <seconds>` is the pick clock, 0 by default for none. When it runs out Forge picks the first card of the pack for the seat.
@@ -146,7 +146,7 @@ How it runs:
 - Each player who joins is told in chat what the event is and when it starts.
 - The event starts 3 seconds after every open slot is taken and ready. No deck is needed to ready.
 - When every pool is out the host unreadies each player and says so in chat. A player builds a deck of at least 40 cards and readies again.
-- A match starts when at least two seats are in the lobby and every one of them is ready with a legal deck. A slot whose player has left is not waited for. With more than two players in the lobby that is one game between all of them, so players who want to play in pairs leave and meet in other Limited lobbies. Forge has no pairings.
+- A match starts when at least two seats are in the lobby and every one of them is ready with a legal deck. A slot whose player has left is not waited for. A player who lost the connection during the draft and was not back when it ended has no pool: the host opens that slot and says so in chat. With more than two players in the lobby that is one game between all of them, so players who want to play in pairs leave and meet in other Limited lobbies. Forge has no pairings.
 - Forge 2.0.16 leaves a finished draft in the phase `DRAFTING`, and while an event is in that phase a player who leaves keeps the slot. The host moves the event to `POOL_DISTRIBUTION` when the draft is finished, the phase a sealed event ends in, and a player who leaves then frees the slot.
 - `AgentHostedEventTest` drafts with three bridge seats and one AI drafter and plays the match between two of them, and plays sealed against an AI seat. A cube was set up and not drafted. A Forge client as a player has not been run.
 
