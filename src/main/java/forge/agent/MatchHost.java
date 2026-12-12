@@ -775,6 +775,11 @@ public final class MatchHost {
                 // looks at it, and Forge keeps the client of a drafter who comes back and gives it the new channel.
                 // A slot reads REMOTE a moment before Forge maps its client to it, and until then a message
                 // for the slot reaches nobody.
+                if (eventStarted && !eventOver) {
+                    // Forge gives a drafter's seat to a new client under its name and sends it the pack, but not
+                    // the lobby, without which the client does not know it is seated.
+                    server.updateLobbyState();
+                }
                 if (event != null && !eventOver) {
                     server.sendToSlot(i, new MessageEvent(eventNotice()));
                 } else if (event != null) {
