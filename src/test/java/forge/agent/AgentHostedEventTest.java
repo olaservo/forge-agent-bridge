@@ -1,0 +1,306 @@
+package forge.agent;
+
+import static org.testng.Assert.assertEquals;
+import static org.testng.Assert.assertFalse;
+import static org.testng.Assert.assertNull;
+import static org.testng.Assert.assertTrue;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+
+import org.testng.annotations.AfterMethod;
+import org.testng.annotations.BeforeClass;
+import org.testng.annotations.Test;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+
+import forge.game.Game;
+import forge.game.player.Player;
+import forge.game.zone.ZoneType;
+import forge.gamemodes.match.HostedMatch;
+import forge.gamemodes.match.LobbySlotType;
+import forge.gamemodes.net.EventFormat;
+import forge.gamemodes.net.server.ServerGameLobby;
+import forge.gui.GuiBase;
+
+/**
+ * {@link MatchHost} running a draft and a sealed event before its matches, with bridge seats and no seat of
+ * its own. Ports are picked free at run time.
+ */
+public class AgentHostedEventTest {
+
+    private MatchHost host;
+    private ServerGameLobby lobby;
+    private Thread loop;
+    private int hostPort;
+    private final List<AgentBridge> bridges = new ArrayList<>();
+    private final ExecutorService pickers = Executors.newCachedThreadPool();
+
+    @BeforeClass
+    public void initializeModel() {
+        RiggedMatch.initializeModel();
+    }
+
+    @AfterMethod(alwaysRun = true)
+    public void tearDown() throws Exception {
+        for (final AgentBridge b : bridges) {
+            b.stop();
+        }
+        bridges.clear();
+        if (host != null) {
+            host.close();
+            loop.join(5_000);
+        }
+        assertNull(((AgentGuiBase) GuiBase.getInterface()).script, "a closed host leaves Forge's dialogs as they were");
+    }
+
+    /**
+     * Three seats draft in a pod of four with one Forge AI drafter. The host unreadies them when the pools are
+     * out, and the match is between the two that stay and ready with a deck.
+     */
+    @Test(timeOut = 420_000)
+    public void threeSeatsDraftAndTwoOfThemPlay() throws Exception {
+        host(3, 0, new HostEvent(EventFormat.BOOSTER_DRAFT, "block", List.of(), "M11", 4, 0, 0));
+        assertTrue(host.eventLine().matches("MATCH_HOST_EVENT format=draft id=\\w+ pod=4 timer=0 product=.*Magic 2011 \\(M11\\)"), host.eventLine());
+        final List<BridgeHttp> seats = List.of(seat(), seat(), seat());
+        final List<String> names = List.of("FirstBot", "SecondBot", "ThirdBot");
+        for (int i = 0; i < 3; i++) {
+            final JsonObject st = seats.get(i).post("/sit", BridgeHttp.body("port", hostPort, "name", names.get(i)));
+            assertEquals(st.getAsJsonObject("lobby").get("mySlot").getAsInt(), i);
+        }
+        AgentGameTest.waitFor("a seat that joins is told what the event is", 10_000,
+                () -> chat(seats.get(2)).contains("This lobby hosts a booster draft") && chat(seats.get(2)).contains("pod of 4"));
+        assertTrue(chat(seats.get(0)).contains("Forge's AI drafts in 1 seat"), chat(seats.get(0)));
+        seats.get(0).post("/lobby/ready", BridgeHttp.body("ready", true));
+        seats.get(1).post("/lobby/ready", BridgeHttp.body("ready", true));
+        Thread.sleep(4_000); // longer than the host's start delay
+        assertEquals(lobby.getCurrentEvent().getParticipants().size(), 0, "no draft before the third seat is ready");
+        seats.get(2).post("/lobby/ready", BridgeHttp.body("ready", true));
+
+        final List<Future<Integer>> picking = new ArrayList<>();
+        for (final BridgeHttp seat : seats) {
+            picking.add(pickers.submit(() -> draft(seat)));
+        }
+        for (final Future<Integer> picked : picking) {
+            assertEquals(picked.get(240, TimeUnit.SECONDS).intValue(), 45, "each seat makes 45 picks");
+        }
+        assertEquals(lobby.getCurrentEvent().getParticipants().size(), 4, "three seats and one AI drafter");
+
+        AgentGameTest.waitFor("the host says the draft is over", 10_000, () -> chat(seats.get(0)).contains("The draft is over"));
+        final String eventId = lobby.getCurrentEvent().getEventId();
+        for (final BridgeHttp seat : seats) {
+            AgentGameTest.waitFor("the host unreadies a seat and names the event for the match", 10_000, () -> {
+                final JsonObject l = seat.get("/status").getAsJsonObject("lobby");
+                final JsonObject mine = l.getAsJsonArray("slots").get(l.get("mySlot").getAsInt()).getAsJsonObject();
+                return !mine.get("ready").getAsBoolean() && eventId.equals(l.get("activeEventId").getAsString());
+            });
+        }
+
+        for (final BridgeHttp seat : seats.subList(0, 2)) {
+            final JsonObject deck = buildDeck(seat);
+            assertFalse(deck.get("ready").getAsBoolean(), "the deck is set and the seat is not ready yet: " + deck);
+            seat.post("/lobby/ready", BridgeHttp.body("ready", true));
+        }
+        Thread.sleep(4_000);
+        assertTrue(lobby.getHostedMatch() == null, "no match while a seat in the lobby is not ready");
+
+        seats.get(2).post("/disconnect", new JsonObject());
+        inGame(seats.get(0), seats.get(1));
+        final List<String> players = new ArrayList<>();
+        for (final Player p : lobby.getHostedMatch().getGame().getPlayers()) {
+            players.add(p.getName());
+        }
+        assertEquals(players, List.of("FirstBot", "SecondBot"), "the match is between the seats that stayed");
+        assertEquals(lobby.getSlot(2).getType(), LobbySlotType.OPEN);
+        endMatch(seats.get(0), seats.get(1));
+    }
+
+    /** One seat and one Forge AI seat open sealed pools, and the AI plays the deck it builds from its own. */
+    @Test(timeOut = 300_000)
+    public void aSeatPlaysSealedAgainstTheHostsAi() throws Exception {
+        host(2, 1, new HostEvent(EventFormat.SEALED, "block", List.of(), "M11", 0, 0, 0));
+        assertTrue(host.eventLine().matches("MATCH_HOST_EVENT format=sealed id=\\w+ product=.*Magic 2011 \\(M11\\)"), host.eventLine());
+        final BridgeHttp seat = seat();
+        seat.post("/sit", BridgeHttp.body("port", hostPort, "name", "SealedBot"));
+        AgentGameTest.waitFor("the seat is told of the event and the AI", 10_000,
+                () -> chat(seat).contains("This lobby hosts a sealed event") && chat(seat).contains("takes part in the event"));
+        seat.post("/lobby/ready", BridgeHttp.body("ready", true));
+        AgentGameTest.waitFor("the pool arrives", 30_000, () -> seat.get("/status").getAsJsonObject("draft").get("poolReceived").getAsBoolean());
+        assertEquals(seat.get("/draft/pool").get("size").getAsInt(), 90, "six boosters of 15");
+        AgentGameTest.waitFor("the AI slot has the deck it built", 10_000, () -> lobby.getSlot(1).getDeck() != null);
+        assertTrue(lobby.getSlot(1).getDeck().getMain().countAll() >= 40, "the AI's deck is a Limited deck");
+        AgentGameTest.waitFor("the host unreadies the seat", 10_000, () -> !lobby.getSlot(0).isReady());
+
+        buildDeck(seat);
+        seat.post("/lobby/ready", BridgeHttp.body("ready", true));
+        inGame(seat);
+        assertEquals(lobby.getHostedMatch().getGame().getPlayers().size(), 2);
+        seat.post("/game/act", BridgeHttp.body("action", "concede", "id", null));
+        AgentGameTest.waitFor("the game ends on the concession", 30_000, () -> seat.get("/game").get("gameOver").getAsBoolean());
+        seat.post("/game/act", BridgeHttp.body("action", "quit", "id", null));
+        AgentGameTest.waitFor("the host ends the match", 30_000, () -> lobby.getHostedMatch() == null);
+    }
+
+    @Test
+    public void aProductForgeDoesNotHaveIsRefusedWithItsChoices() throws Exception {
+        try {
+            new MatchHost(RiggedMatch.freePort(), 2, false, 1, 0, List.of(),
+                    new HostEvent(EventFormat.BOOSTER_DRAFT, "cube", List.of("No Such Cube"), null, 0, 0, 120)).open();
+            throw new AssertionError("a cube Forge does not have is refused");
+        } catch (final IllegalArgumentException e) {
+            assertTrue(e.getMessage().contains("\"No Such Cube\" is not among Forge's choices") && e.getMessage().contains("The choices are:"), e.getMessage());
+        }
+        assertNull(((AgentGuiBase) GuiBase.getInterface()).script);
+        try {
+            new HostEvent(EventFormat.BOOSTER_DRAFT, "block", List.of(), "NOSET", 0, 0, 120).script();
+            throw new AssertionError("a set in no block is refused");
+        } catch (final IllegalArgumentException e) {
+            assertTrue(e.getMessage().contains("no block"), e.getMessage());
+        }
+    }
+
+    @Test
+    public void theOptionsOfAnEventAreChecked() {
+        assertNull(HostEvent.fromArgs(new String[] {"--port", "36743", "--seats", "2"}));
+        final HostEvent cube = HostEvent.fromArgs(new String[] {"--draft", "--cube", "Best of Innistrad", "--pod", "4", "--timer", "60"});
+        assertEquals(cube.pool, "cube");
+        assertEquals(cube.answers, List.of("Best of Innistrad"));
+        assertEquals(cube.pod, 4);
+        assertEquals(cube.timer, 60);
+        final HostEvent packs = HostEvent.fromArgs(new String[] {"--sealed", "--pool", "block", "--choose", "Innistrad", "--choose", "6 ISD"});
+        assertEquals(packs.answers, List.of("Innistrad", "6 ISD"));
+        for (final String[] bad : List.of(
+                new String[] {"--draft"},
+                new String[] {"--pod", "4"},
+                new String[] {"--draft", "--sealed", "--set", "M11"},
+                new String[] {"--draft", "--set", "M11", "--cube", "Best of Innistrad"},
+                new String[] {"--draft", "--set", "M11", "--pod", "9"},
+                new String[] {"--sealed", "--set", "M11", "--pod", "4"},
+                new String[] {"--draft", "--pool", "prerelease"},
+                new String[] {"--draft", "--pool", "lots"})) {
+            try {
+                HostEvent.fromArgs(bad);
+                throw new AssertionError("refused: " + String.join(" ", bad));
+            } catch (final IllegalArgumentException e) {
+                assertFalse(e.getMessage().isEmpty());
+            }
+        }
+        assertTrue(MatchHost.aiProblem(2, true, 1, 0, true) == null, "an AI seat is allowed in an event");
+        assertTrue(MatchHost.aiProblem(2, true, 1, 1, true).contains("--ai-deck"), "an AI seat in an event takes no deck");
+    }
+
+    /** Picks the first card of every pack until the pool arrives. Returns the number of picks. */
+    private static int draft(final BridgeHttp seat) throws Exception {
+        int picks = 0;
+        long seen = -1;
+        final long deadline = System.currentTimeMillis() + 240_000;
+        while (System.currentTimeMillis() < deadline) {
+            final JsonObject status = seat.get("/wait", Map.of("since", String.valueOf(seen), "timeout", "2"));
+            seen = status.get("revision").getAsLong();
+            final JsonObject d = status.getAsJsonObject("draft");
+            if (d.get("poolReceived").getAsBoolean()) {
+                return picks;
+            }
+            if (d.get("pickPending").getAsBoolean()) {
+                final JsonObject picked = seat.post("/draft/pick", BridgeHttp.body("card", "0", "at", d.get("at").getAsString()));
+                if (picked.has("picked")) {
+                    picks++;
+                }
+            }
+        }
+        throw new AssertionError("the draft did not finish, " + picks + " picks made");
+    }
+
+    /** A deck of the pool's first 23 cards and 17 Plains. */
+    private static JsonObject buildDeck(final BridgeHttp seat) throws Exception {
+        final JsonArray main = new JsonArray();
+        for (final JsonElement c : seat.get("/draft/pool").getAsJsonArray("cards")) {
+            if (main.size() == 23) {
+                break;
+            }
+            main.add(c.getAsJsonObject().get("name").getAsString());
+        }
+        final JsonObject lands = new JsonObject();
+        lands.addProperty("Plains", 17);
+        final JsonObject deck = seat.post("/draft/deck", BridgeHttp.body("main", main, "lands", lands));
+        assertEquals(deck.get("size").getAsInt(), 40, "a 40-card deck from the pool: " + deck);
+        assertTrue(deck.get("problem").isJsonNull(), "the deck is legal for Limited: " + deck);
+        final JsonObject lobby = seat.get("/status").getAsJsonObject("lobby");
+        final JsonObject answer = new JsonObject();
+        answer.addProperty("ready", lobby.getAsJsonArray("slots").get(lobby.get("mySlot").getAsInt()).getAsJsonObject().get("ready").getAsBoolean());
+        return answer;
+    }
+
+    private void host(final int seats, final int ai, final HostEvent event) throws Exception {
+        hostPort = RiggedMatch.freePort();
+        host = new MatchHost(hostPort, seats, false, 1, ai, List.of(), event);
+        lobby = host.open();
+        loop = new Thread(() -> {
+            try {
+                host.run();
+            } catch (final InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }, "MatchHost-Test");
+        loop.setDaemon(true);
+        loop.start();
+    }
+
+    private BridgeHttp seat() throws Exception {
+        final AgentBridge bridge = new AgentBridge();
+        bridge.start(0);
+        bridges.add(bridge);
+        return new BridgeHttp(bridge.port());
+    }
+
+    private static String chat(final BridgeHttp seat) throws Exception {
+        final StringBuilder text = new StringBuilder();
+        for (final JsonElement line : seat.get("/status").getAsJsonArray("chat")) {
+            text.append(line.getAsJsonObject().get("text").getAsString()).append('\n');
+        }
+        return text.toString();
+    }
+
+    /** Waits until the host has filled the libraries and each seat shows a prompt. */
+    private void inGame(final BridgeHttp... seats) throws Exception {
+        AgentGameTest.waitFor("the host sets up the game", 40_000, () -> {
+            final HostedMatch match = lobby.getHostedMatch();
+            final Game game = match == null ? null : match.getGame();
+            if (game == null || game.getPlayers().size() < 2) {
+                return false;
+            }
+            for (final Player p : game.getPlayers()) {
+                if (p.getCardsIn(ZoneType.Library).isEmpty()) {
+                    return false;
+                }
+            }
+            return true;
+        });
+        Thread.sleep(500);
+        for (final BridgeHttp seat : seats) {
+            AgentGameTest.waitFor("a seat shows the first prompt of a game", 40_000, () -> {
+                final JsonObject g = seat.get("/game");
+                return g.get("inGame").getAsBoolean() && g.has("gameOver") && !g.get("gameOver").getAsBoolean()
+                        && !g.get("prompt").getAsString().isEmpty();
+            });
+        }
+    }
+
+    /** The first seat concedes, both leave the match, and the host goes back to waiting. */
+    private void endMatch(final BridgeHttp first, final BridgeHttp second) throws Exception {
+        first.post("/game/act", BridgeHttp.body("action", "concede", "id", null));
+        for (final BridgeHttp seat : List.of(first, second)) {
+            AgentGameTest.waitFor("the game ends on the concession", 30_000, () -> seat.get("/game").get("gameOver").getAsBoolean());
+        }
+        first.post("/game/act", BridgeHttp.body("action", "quit", "id", null));
+        second.post("/game/act", BridgeHttp.body("action", "quit", "id", null));
+        AgentGameTest.waitFor("the host ends the match", 30_000, () -> lobby.getHostedMatch() == null);
+    }
+}

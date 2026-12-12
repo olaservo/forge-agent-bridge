@@ -115,9 +115,40 @@ The host sets an AI slot up as Forge's desktop lobby does: the slot's type is AI
 - It listens on every network interface, as a Forge host does, and has no password. Anyone who can reach the port can take a seat.
 - The first player to join takes slot 0, which a desktop host keeps for itself, and Forge marks that player's chat lines "(Host)".
 - A deck that breaks the lobby's deck rules is refused with a chat line that names the seat and the problem, and the match waits for another deck. Forge's "enforce deck legality" preference turns this off, as it does for a desktop host.
-- It hosts plain Constructed or Limited matches. Variants, a format restriction and draft events are not set up; `DraftHost` in the test sources hosts a draft.
+- It hosts plain Constructed or Limited matches, and a draft or sealed event before them (see below). Variants and a format restriction are not set up.
 - Run against bridge seats only. A Forge client as a player, and a player who disconnects during a game, have not been run.
 - An AI seat has been run with one bridge seat and one AI. More than one AI seat, and a player who disconnects from a game against the AI, have not been run.
+
+### Draft and sealed events
+
+With `--draft` or `--sealed` the host runs that event for its seats before the matches, in a Limited lobby. It sets the event up and starts it through the same Forge classes as the desktop host's event panel (`ServerGameLobby.createEvent`, `configureEvent`, `startDraftEvent`, `startSealedEvent`), so a seat sees what it sees on a desktop host.
+
+```
+... forge.agent.MatchHost --port 36743 --seats 4 --draft --cube "Best of Innistrad" --timer 90
+```
+
+The product is one of:
+
+- `--set <code>`: every pack is from that set, three for a draft and six for sealed. The host finds the block that holds the set in Forge's `res/blockdata/blocks.txt`.
+- `--cube <name>`: a cube, by the `Name` of its `.draft` file in Forge's `res/draft`. For sealed the name is that of a `.sealed` file in `res/sealed`.
+- `--pool <type>` with one `--choose <text>` for each choice Forge then asks for, in order. The types are Forge's own: `full` (every card in Forge), `block`, `fantasy`, `cube`, `chaos` (draft only), `cubecobra` and `prerelease` (sealed only). For `block` the choices are the block's name and then the packs, as `DKA/ISD/ISD` for a draft. For `chaos` it is the theme, for `cubecobra` the cube's id or URL, and for sealed from `full` the number of boosters.
+
+Forge asks for a product in dialogs. The host answers them from these options and shows none. A choice Forge does not offer stops the host with exit code 2 and a line that names the dialog and lists what it offered, so the list of cubes or themes can be read from a first try with a wrong name.
+
+- `--pod <n>` is the number of drafters, 2 to 8 and at least `--seats`. Forge's AI drafts in the seats no player takes and does not play afterwards. Without it the pod is the size Forge recommends for the product, 8 for most, or `--seats` if that is more.
+- `--timer <seconds>` is the pick clock, 0 by default for none. When it runs out Forge picks the first card of the pack for the seat.
+- `--grace <seconds>`, 120 by default, is how long a player who lost the connection has to come back before Forge picks for them.
+- `--ai <n>` gives the last slots to Forge's AI as before. In an event those AI seats draft or open a pool like the players, build a deck from it and play it. `--ai-deck` is refused with an event.
+
+How it runs:
+
+- Before the ready line the host prints `MATCH_HOST_EVENT format=draft id=<event id> pod=<n> timer=<seconds> product=<Forge's description>`, without `pod` and `timer` for sealed, and the ready line has ` event=draft` or ` event=sealed` after the games and AI seats.
+- Each player who joins is told in chat what the event is and when it starts.
+- The event starts 3 seconds after every open slot is taken and ready. No deck is needed to ready.
+- When every pool is out the host unreadies each player and says so in chat. A player builds a deck of at least 40 cards and readies again.
+- A match starts when at least two seats are in the lobby and every one of them is ready with a legal deck. A slot whose player has left is not waited for. With more than two players in the lobby that is one game between all of them, so players who want to play in pairs leave and meet in other Limited lobbies. Forge has no pairings.
+- Forge 2.0.16 leaves a finished draft in the phase `DRAFTING`, and while an event is in that phase a player who leaves keeps the slot. The host moves the event to `POOL_DISTRIBUTION` when the draft is finished, the phase a sealed event ends in, and a player who leaves then frees the slot.
+- `AgentHostedEventTest` drafts with three bridge seats and one AI drafter and plays the match between two of them, and plays sealed against an AI seat. A cube was set up and not drafted. A Forge client as a player has not been run.
 
 `--copilot <seat name>` has the host watch one seat for an agent that advises the player in it. The seat is named by its lobby name. Without the option the host does none of this.
 
@@ -181,7 +212,7 @@ mvn -B test -DskipTests=false -Dforge.jar=<forge jar> -Dforge.home=<folder that 
 
 They also record the bridge's responses under `target/agent-fixtures`, which forge-mcp-server uses as test fixtures.
 
-`DraftHost` in the test sources is a host with no window, for drafting against agent seats without the desktop client. It hosts a booster draft from one set, starts it when the expected seats are ready, fills the pod with Forge's AI drafters, and then starts the match with the deck its own AI seat drafted. It takes `--port`, `--block`, `--set`, `--pod`, `--timer`, `--seats` and `--no-match`. Run it from the folder that holds `res`, after `mvn test-compile`:
+`DraftHost` in the test sources is an older host for drafts, from before `MatchHost` ran events. It hosts a booster draft from one set, starts it when the expected seats are ready, fills the pod with Forge's AI drafters, and then starts the match with the deck its own AI seat drafted. It takes `--port`, `--block`, `--set`, `--pod`, `--timer`, `--seats` and `--no-match`. Run it from the folder that holds `res`, after `mvn test-compile`:
 
 ```
 java -cp "target/test-classes;target/classes;<forge jar>" forge.agent.DraftHost --port 36743 --block "Magic 2011" --set M11 --pod 4 --timer 60

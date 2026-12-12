@@ -8,12 +8,24 @@ import java.util.Map;
 import java.util.Set;
 
 import forge.ai.AiProfileUtil;
+import forge.card.CardEdition;
+import forge.deck.CardPool;
 import forge.deck.Deck;
 import forge.deck.DeckFormat;
 import forge.game.GameType;
+import forge.gamemodes.limited.BoosterDraft;
+import forge.gamemodes.limited.IBoosterDraft;
+import forge.gamemodes.limited.LimitedPlayer;
+import forge.gamemodes.limited.LimitedPlayerAI;
+import forge.gamemodes.limited.SealedCardPoolGenerator;
+import forge.gamemodes.limited.SealedDeckBuilder;
 import forge.gamemodes.match.LobbySlot;
 import forge.gamemodes.match.LobbySlotType;
+import forge.gamemodes.net.EventParticipant;
+import forge.gamemodes.net.EventPhase;
+import forge.gamemodes.net.NetworkEvent;
 import forge.gamemodes.net.event.MessageEvent;
+import forge.gamemodes.net.event.UpdateLobbyPlayerEvent;
 import forge.gamemodes.net.server.FServerManager;
 import forge.gamemodes.net.server.ServerGameLobby;
 import forge.gamemodes.quest.QuestController;
@@ -31,9 +43,11 @@ import forge.util.NameGenerator;
  * joins: agent seats through the bridge, people through a Forge client. It starts a match when every
  * slot is taken and each seat is ready with a legal deck, and waits for the next one when the match
  * ends. A match is one game, or the best of three or five with {@code --games}. With {@code --ai} the
- * last slots are played by Forge's AI. Run it like {@link AgentMain}, from the folder that holds Forge's
- * {@code res}:
+ * last slots are played by Forge's AI. With {@code --draft} or {@code --sealed} it first runs that event for
+ * the seats, as Forge's desktop host does from its Limited lobby, and the matches are played with the decks
+ * built from its pools. Run it like {@link AgentMain}, from the folder that holds Forge's {@code res}:
  * {@code java -cp <this jar><path separator><forge jar> forge.agent.MatchHost [--port N] [--seats N] [--games N] [--ai N] [--ai-deck <file or name>]... [--limited]
+ * [--draft | --sealed] [--set CODE | --cube NAME | --pool TYPE] [--choose TEXT]... [--pod N] [--timer SECONDS] [--grace SECONDS]
  * [--copilot <seat name>] [--copilot-port N] [--exit-with-parent]}.
  */
 public final class MatchHost {
@@ -47,11 +61,17 @@ public final class MatchHost {
     private final int games;
     private final int ai;
     private final List<String> aiDecks;
+    /** The draft or sealed event that comes before the matches, or null. */
+    private final HostEvent event;
     private final FServerManager server = FServerManager.getInstance();
     private final Map<Integer, Deck> refused = new HashMap<>();
     private final Set<Integer> told = new HashSet<>();
+    private final Set<Integer> deckless = new HashSet<>();
     private ServerGameLobby lobby;
     private volatile boolean stopped;
+    /** True once the event's pools are with the seats. From then on a match is between the seats still in the lobby. */
+    private volatile boolean eventOver;
+    private DialogScript script;
     /** Watches one seat for an advising agent, or null. */
     Copilot copilot;
 
@@ -68,27 +88,44 @@ public final class MatchHost {
      * @param aiDecks a deck for each AI seat in slot order, as a deck file or a deck name. An AI seat with none gets a precon.
      */
     MatchHost(final int port, final int seats, final boolean limited, final int games, final int ai, final List<String> aiDecks) {
-        final String problem = aiProblem(seats, limited, ai, aiDecks.size());
+        this(port, seats, limited, games, ai, aiDecks, null);
+    }
+
+    /** @param event a draft or sealed event to run before the matches, or null. With one the lobby is a Limited lobby. */
+    MatchHost(final int port, final int seats, final boolean limited, final int games, final int ai, final List<String> aiDecks, final HostEvent event) {
+        final String problem = aiProblem(seats, limited, ai, aiDecks.size(), event != null);
         if (problem != null) {
             throw new IllegalArgumentException(problem);
         }
+        if (event != null && event.pod != 0 && event.pod < seats) {
+            throw new IllegalArgumentException("--pod " + event.pod + " is smaller than the " + seats + " seats");
+        }
         this.port = port;
         this.seats = seats;
-        this.limited = limited;
+        this.limited = limited || event != null;
         this.games = games;
         this.ai = ai;
         this.aiDecks = List.copyOf(aiDecks);
+        this.event = event;
     }
 
     /** Why these AI seats cannot be hosted, or null. */
     static String aiProblem(final int seats, final boolean limited, final int ai, final int aiDecks) {
+        return aiProblem(seats, limited, ai, aiDecks, false);
+    }
+
+    /** @param event true when a draft or sealed event comes first, where an AI seat drafts or opens a pool like the others */
+    static String aiProblem(final int seats, final boolean limited, final int ai, final int aiDecks, final boolean event) {
         if (ai < 0 || ai >= seats) {
             return "--ai takes 0 to " + (seats - 1) + " with " + seats + " seats, so that one seat is left for a player, got " + ai;
         }
         if (aiDecks > ai) {
             return "--ai-deck was given " + aiDecks + " times for " + ai + " AI seats";
         }
-        if (ai > 0 && limited) {
+        if (event && aiDecks > 0) {
+            return "--ai-deck is not available with --draft or --sealed: an AI seat plays the deck it builds from its pool";
+        }
+        if (ai > 0 && limited && !event) {
             return "--ai is not available with --limited: an AI seat has no pool to build a Limited deck from";
         }
         return null;
@@ -126,7 +163,17 @@ public final class MatchHost {
             System.err.println("[match-host] --games takes 1, 3 or 5, got " + games);
             System.exit(2);
         }
-        final String aiProblem = aiProblem(seats, limited, ai, aiDecks.size());
+        HostEvent event = null;
+        try {
+            event = HostEvent.fromArgs(args);
+        } catch (final IllegalArgumentException e) {
+            System.err.println("[match-host] " + e.getMessage());
+            System.exit(2);
+        }
+        String aiProblem = aiProblem(seats, limited, ai, aiDecks.size(), event != null);
+        if (aiProblem == null && event != null && event.pod != 0 && event.pod < seats) {
+            aiProblem = "--pod " + event.pod + " is smaller than the " + seats + " seats";
+        }
         if (aiProblem != null) {
             System.err.println("[match-host] " + aiProblem);
             System.exit(2);
@@ -141,7 +188,7 @@ public final class MatchHost {
         });
         FModel.getNetPreferences().setPref(FNetPref.UPnP, "NEVER");
 
-        final MatchHost host = new MatchHost(port, seats, limited, games, ai, aiDecks);
+        final MatchHost host = new MatchHost(port, seats, limited, games, ai, aiDecks, event);
         final ServerGameLobby lobby;
         try {
             lobby = host.open();
@@ -156,9 +203,13 @@ public final class MatchHost {
         }
         Runtime.getRuntime().addShutdownHook(new Thread(host::close, "MatchHost-Shutdown"));
         for (int i = seats - ai; i < seats; i++) {
-            System.out.println("MATCH_HOST_AI slot=" + i + " name=" + lobby.getSlot(i).getName() + " deck=" + lobby.getSlot(i).getDeckName());
+            System.out.println("MATCH_HOST_AI slot=" + i + " name=" + lobby.getSlot(i).getName() + " deck=" + (event == null ? lobby.getSlot(i).getDeckName() : ""));
+        }
+        if (event != null) {
+            System.out.println(host.eventLine());
         }
         System.out.println("MATCH_HOST_READY port=" + port + " games=" + games + (ai > 0 ? " ai=" + ai : "")
+                + (event == null ? "" : " event=" + event.formatName())
                 + (host.copilot == null ? "" : host.copilot.readyLine()));
         System.out.flush();
         host.run();
@@ -167,11 +218,16 @@ public final class MatchHost {
     /**
      * Starts the server and a lobby whose slots are open, but for the AI seats, which are the last slots.
      * An AI deck that cannot be found or is not legal here is an IllegalArgumentException, before the server starts.
+     * So is an event whose product Forge cannot set up, and the server is stopped again.
      */
     ServerGameLobby open() {
         final List<Deck> decks = new ArrayList<>();
         final List<String> sources = new ArrayList<>();
-        for (int i = 0; i < ai; i++) {
+        if (event != null) {
+            // Before the server starts: a set in no block is found here.
+            script = event.script();
+        }
+        for (int i = 0; event == null && i < ai; i++) {
             final Deck deck = i < aiDecks.size() ? aiDeck(aiDecks.get(i)) : randomPrecon();
             decks.add(deck);
             sources.add(i < aiDecks.size() ? "" : ", picked at random from Forge's precons");
@@ -211,24 +267,91 @@ public final class MatchHost {
         for (int i = 0; i < ai; i++) {
             final int index = seats - ai + i;
             final LobbySlot slot = lobby.getSlot(index);
-            final Deck deck = decks.get(i);
+            // In an event the AI builds its deck from the pool it drafts or opens.
+            final Deck deck = event == null ? decks.get(i) : null;
             final String name = NameGenerator.getRandomName("Any", "Any", names);
             names.add(name);
             slot.setType(LobbySlotType.AI);
             slot.setName(name);
-            slot.setDeck(deck);
-            slot.setDeckName(deck.getName());
+            if (deck != null) {
+                slot.setDeck(deck);
+                slot.setDeckName(deck.getName());
+            }
             // With no profile on the slot Forge uses the AI profile preference, and saves the preferences
             // file when that names no profile (GamePlayerUtil.createAiPlayer). The file is not this host's to write.
             final String profile = FModel.getPreferences().getPref(FPref.UI_CURRENT_AI_PROFILE);
             if (!AiProfileUtil.getProfilesDisplayList().contains(profile)) {
                 slot.setAiProfile(FPref.UI_CURRENT_AI_PROFILE.getDefault());
             }
-            log("slot " + index + " is Forge AI " + name + " with the deck " + deck.getName() + sources.get(i)
+            log("slot " + index + " is Forge AI " + name + (deck == null ? ", which takes part in the event" : " with the deck " + deck.getName() + sources.get(i))
                     + ", AI profile " + (slot.getAiProfile() == null ? profile : slot.getAiProfile()));
         }
         lobby.setLimitedMode(limited);
+        if (event != null) {
+            try {
+                configureEvent();
+            } catch (final RuntimeException e) {
+                server.stopServer();
+                releaseDialogs();
+                throw e;
+            }
+        }
         return lobby;
+    }
+
+    /**
+     * Sets the event up in the lobby as the desktop host's event dialog does (CLobby.openEventConfigDialog): the
+     * event, the product, the pod and pick rule, the clocks. Forge asks for the product in dialogs, which
+     * {@link DialogScript} answers.
+     */
+    private void configureEvent() {
+        final AgentGuiBase gui = (AgentGuiBase) GuiBase.getInterface();
+        // It stays for the life of the host: a message Forge would show in a dialog is logged.
+        gui.script = script;
+        lobby.createEvent(event.format);
+        final BoosterDraft draft = event.isDraft() ? buildDraft() : null;
+        if (!lobby.configureEvent(event.poolType(), draft, event.timer, event.grace)) {
+            throw new IllegalArgumentException("Forge could not set up the " + event.formatName() + " event. " + script.problem());
+        }
+        if (!script.unused().isEmpty()) {
+            throw new IllegalArgumentException("Forge did not ask for these choices: " + String.join("; ", script.unused())
+                    + ". It set up " + lobby.getCurrentEvent().getProductDescription() + ".");
+        }
+    }
+
+    /** The draft with its product, pod size and pick rule, before any seat is in it. */
+    private BoosterDraft buildDraft() {
+        final BoosterDraft draft = BoosterDraft.createDraftForNetwork(event.poolType());
+        if (draft == null) {
+            throw new IllegalArgumentException("Forge could not set up the draft. " + script.problem());
+        }
+        final int pod = event.pod != 0 ? event.pod : Math.max(draft.getPodSize(), seats);
+        draft.setPodSize(pod);
+        draft.setDoublePick(NetworkEvent.defaultPicksFor(draft, pod));
+        return draft;
+    }
+
+    /** What the event is, for the program that started the host: one line of key=value, the product last since it has spaces. */
+    String eventLine() {
+        final NetworkEvent e = lobby.getCurrentEvent();
+        return "MATCH_HOST_EVENT format=" + event.formatName() + " id=" + e.getEventId()
+                + (e.getDraft() == null ? "" : " pod=" + e.getDraft().getPodSize() + " timer=" + e.getPickTimerSeconds())
+                + " product=" + e.getProductDescription();
+    }
+
+    /** What the event is, for a player who joins. */
+    private String eventNotice() {
+        final NetworkEvent e = lobby.getCurrentEvent();
+        final String start = " It starts when " + (seats - ai) + " player" + (seats - ai == 1 ? " has" : "s have") + " joined and readied. No deck is needed to ready.";
+        if (e.getDraft() == null) {
+            return "This lobby hosts a sealed event, " + e.getProductDescription() + "." + start;
+        }
+        final int pod = e.getDraft().getPodSize();
+        final int drafters = pod - seats;
+        return "This lobby hosts a booster draft, " + e.getProductDescription() + ", in a pod of " + pod + "."
+                + (drafters > 0 ? " Forge's AI drafts in " + drafters + " seat" + (drafters == 1 ? "" : "s") + " and does not play afterwards." : "")
+                + (e.getPickTimerSeconds() > 0 ? " Each pick has " + e.getPickTimerSeconds() + " seconds." : " Picks have no clock.")
+                + start;
     }
 
     /** The deck in a file, as the bridge's {@code deckFile} reads it, or the saved deck or precon of that name. */
@@ -269,8 +392,116 @@ public final class MatchHost {
         return limited ? DeckFormat.Limited : GameType.Constructed.getDeckFormat();
     }
 
-    /** Starts a match each time the seats are ready, until {@link #close}. */
+    /**
+     * A seat is still ready from before the event. Readying again says its deck is built. This runs as soon as
+     * the pools are out, and a seat that set its deck before it is unreadied all the same.
+     */
+    private void unreadyPlayers() {
+        for (int i = 0; i < lobby.getNumberOfSlots(); i++) {
+            if (lobby.getSlot(i).getType() == LobbySlotType.REMOTE) {
+                lobby.applyToSlot(i, UpdateLobbyPlayerEvent.isReadyUpdate(false));
+            }
+        }
+    }
+
+    /**
+     * Runs the event: waits until every open slot is taken and ready, starts it as the desktop host's Start
+     * Event button does (CLobby.startEvent), and returns once each seat has its pool.
+     */
+    private void runEvent() throws InterruptedException {
+        final NetworkEvent e = lobby.getCurrentEvent();
+        final String what = event.isDraft() ? "draft" : "sealed event";
+        while (!stopped) {
+            tellJoiners();
+            if (!everySlotTaken() || lobby.findFirstUnreadySlot() != null) {
+                Thread.sleep(POLL_MILLIS);
+                continue;
+            }
+            say("Every seat is ready. The " + what + " starts in " + START_DELAY_MILLIS / 1000 + " seconds.");
+            Thread.sleep(START_DELAY_MILLIS);
+            if (stopped || (everySlotTaken() && lobby.findFirstUnreadySlot() == null)) {
+                break;
+            }
+        }
+        if (stopped) {
+            return;
+        }
+        if (copilot != null) {
+            // Before the pools go out, as before a match.
+            copilot.install();
+        }
+        final Map<Integer, Deck> aiDecks = new HashMap<>();
+        if (event.isDraft()) {
+            final BoosterDraft draft = e.getDraft();
+            if (lobby.startDraftEvent() == null) {
+                throw new IllegalStateException("Forge did not start the draft. " + script.problem());
+            }
+            final StringBuilder seating = new StringBuilder();
+            for (final EventParticipant p : e.getParticipants()) {
+                seating.append(' ').append(p.getSeatIndex()).append('=').append(p.getName());
+            }
+            log("draft started, seats:" + seating);
+            while (!stopped && !lobby.getDraftHost().isFinished()) {
+                Thread.sleep(POLL_MILLIS);
+            }
+            if (stopped) {
+                return;
+            }
+            // Forge 2.0.16 leaves a finished draft in the phase DRAFTING, and while it reads that a player who
+            // leaves keeps the slot for a reconnect that the draft no longer waits for (FServerManager.channelInactive).
+            // In the phase a sealed event ends in, a player who leaves frees the slot.
+            e.setPhase(EventPhase.POOL_DISTRIBUTION);
+            unreadyPlayers();
+            final CardEdition lands = IBoosterDraft.LAND_SET_CODE[0];
+            final List<LimitedPlayer> players = draft.getAllPlayers();
+            for (final EventParticipant p : e.getParticipants()) {
+                if (p.isAI() && p.getLobbySlotIndex() >= 0 && players.get(p.getSeatIndex()) instanceof LimitedPlayerAI drafter) {
+                    aiDecks.put(p.getLobbySlotIndex(), drafter.buildDeck(lands == null ? null : lands.getCode()));
+                }
+            }
+        } else {
+            lobby.startSealedEvent();
+            unreadyPlayers();
+            // Forge sends a sealed pool to each player and none to an AI slot, so an AI slot's pool is opened here.
+            final SealedCardPoolGenerator generator = e.getSealedGenerator();
+            for (final EventParticipant p : e.getParticipants()) {
+                if (p.isAI() && p.getLobbySlotIndex() >= 0) {
+                    final CardPool pool = generator.getCardPool(false);
+                    aiDecks.put(p.getLobbySlotIndex(), new SealedDeckBuilder(pool.toFlatList()).buildDeck(generator.getLandSetCode()));
+                }
+            }
+        }
+        log(what + " finished, pools sent");
+        for (int i = 0; i < lobby.getNumberOfSlots(); i++) {
+            final LobbySlot slot = lobby.getSlot(i);
+            final Deck deck = aiDecks.get(i);
+            if (deck != null) {
+                slot.setDeck(deck);
+                slot.setDeckName(deck.getName());
+                log("slot " + i + ", Forge AI " + slot.getName() + ", built a deck of " + deck.getMain().countAll() + " cards");
+            }
+        }
+        eventOver = true;
+        // The desktop host does this when its own pool arrives. It tells the seats which event the match is for.
+        lobby.selectEventForMatch(e.getEventId(), true);
+        say("The " + what + " is over and each player has a pool. Build a deck of at least 40 cards from it and ready up. "
+                + "A match starts when every player still in this lobby is ready, so leave the lobby to play somewhere else.");
+    }
+
+    private boolean everySlotTaken() {
+        for (int i = 0; i < lobby.getNumberOfSlots(); i++) {
+            if (lobby.getSlot(i).getType() == LobbySlotType.OPEN) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** Runs the event if there is one, then starts a match each time the seats are ready, until {@link #close}. */
     void run() throws InterruptedException {
+        if (event != null) {
+            runEvent();
+        }
         // After a match, the seats still read as ready until they leave it, so the next match waits for one to unready.
         boolean played = false;
         while (!stopped) {
@@ -309,29 +540,51 @@ public final class MatchHost {
             copilot.stop();
         }
         server.stopServer();
+        releaseDialogs();
+    }
+
+    /** Gives Forge's dialogs back to the desktop's own, for a process that goes on after this host. */
+    private void releaseDialogs() {
+        if (script != null && GuiBase.getInterface() instanceof AgentGuiBase gui && gui.script == script) {
+            gui.script = null;
+        }
     }
 
     /**
      * True when every slot holds a ready player with a deck the lobby accepts. Forge asks about a deck that
      * breaks the rules in a dialog, so such a deck is refused in chat here and never reaches that check.
+     * After an event a slot a player has left does not count, and two seats are enough: Forge starts a match
+     * between the slots that are taken (GameLobby.startGame).
      */
     private boolean seatsReady() {
         final DeckFormat format = format();
         final boolean enforce = FModel.getPreferences().getPrefBoolean(FPref.ENFORCE_DECK_LEGALITY);
         boolean ready = true;
+        int taken = 0;
         for (int i = 0; i < lobby.getNumberOfSlots(); i++) {
             final LobbySlot slot = lobby.getSlot(i);
             if (slot.getType() == LobbySlotType.AI) {
-                // Its deck was checked when the lobby opened.
+                // Its deck was checked when the lobby opened, or it built it from its pool.
+                taken++;
                 continue;
             }
             if (slot.getType() != LobbySlotType.REMOTE) {
                 refused.remove(i);
+                deckless.remove(i);
+                ready &= eventOver;
+                continue;
+            }
+            taken++;
+            final Deck deck = slot.getDeck();
+            if (!slot.isReady()) {
+                deckless.remove(i);
                 ready = false;
                 continue;
             }
-            final Deck deck = slot.getDeck();
-            if (!slot.isReady() || deck == null) {
+            if (deck == null) {
+                if (eventOver && deckless.add(i)) {
+                    say(slot.getName() + " is ready with no deck. Choose the deck built from the pool.");
+                }
                 ready = false;
                 continue;
             }
@@ -343,20 +596,30 @@ public final class MatchHost {
                 ready = false;
             }
         }
-        return ready;
+        return ready && taken >= 2;
     }
 
-    /** Tells each player who joins, in chat, which slots Forge's AI plays and with which deck. */
+    /**
+     * Tells each player who joins, in chat, which slots Forge's AI plays and with which deck, and what the
+     * event is while it has not started.
+     */
     private void tellJoiners() {
-        for (int i = 0; ai > 0 && i < lobby.getNumberOfSlots(); i++) {
+        for (int i = 0; (ai > 0 || event != null) && i < lobby.getNumberOfSlots(); i++) {
             if (lobby.getSlot(i).getType() != LobbySlotType.REMOTE) {
                 told.remove(i);
-            } else if (told.add(i)) {
+            } else if (server.getClientBySlotIndex(i) != null && told.add(i)) {
+                // A slot reads REMOTE a moment before Forge maps its client to it, and until then a message
+                // for the slot goes to the host's own listener.
+                if (event != null && !eventOver) {
+                    server.sendToSlot(i, new MessageEvent(eventNotice()));
+                }
                 for (int j = 0; j < lobby.getNumberOfSlots(); j++) {
                     final LobbySlot slot = lobby.getSlot(j);
-                    if (slot.getType() == LobbySlotType.AI) {
-                        server.sendToSlot(i, new MessageEvent(slot.getName() + " is Forge's AI and plays the deck " + slot.getDeckName() + "."));
+                    if (slot.getType() != LobbySlotType.AI) {
+                        continue;
                     }
+                    final String plays = slot.getDeck() == null ? " and takes part in the event, then plays the deck it builds." : " and plays the deck " + slot.getDeckName() + ".";
+                    server.sendToSlot(i, new MessageEvent(slot.getName() + " is Forge's AI" + plays));
                 }
             }
         }
