@@ -16,12 +16,15 @@ param(
 )
 
 if (-not $ForgeHome) { throw "Set -ForgeHome or FORGE_HOME to the folder Forge is installed in." }
-$forgeJar = Get-ChildItem -Path $ForgeHome -Filter "forge-gui-desktop-*-jar-with-dependencies.jar" | Select-Object -First 1
-if (-not $forgeJar) { throw "No forge-gui-desktop-<version>-jar-with-dependencies.jar in $ForgeHome." }
+$forgeJar = @(Get-ChildItem -Path $ForgeHome -Filter "forge-gui-desktop-*-jar-with-dependencies.jar")
+if ($forgeJar.Count -eq 0) { throw "No forge-gui-desktop-<version>-jar-with-dependencies.jar in $ForgeHome." }
+if ($forgeJar.Count -gt 1) { throw "More than one Forge jar in ${ForgeHome}: $($forgeJar.Name -join ', '). Leave the one the bridge jar is built for." }
+$forgeJar = $forgeJar[0]
 if (-not $BridgeJar) {
-    $built = Get-ChildItem -Path (Join-Path $PSScriptRoot "..\target") -Filter "forge-agent-bridge-*.jar" -ErrorAction SilentlyContinue | Select-Object -First 1
-    if (-not $built) { throw "Set -BridgeJar or FORGE_BRIDGE_JAR to a forge-agent-bridge jar, or build one here with mvn package." }
-    $BridgeJar = $built.FullName
+    $built = @(Get-ChildItem -Path (Join-Path $PSScriptRoot "..\target") -Filter "forge-agent-bridge-*.jar" -ErrorAction SilentlyContinue)
+    if ($built.Count -eq 0) { throw "Set -BridgeJar or FORGE_BRIDGE_JAR to a forge-agent-bridge jar, or build one here with mvn package." }
+    if ($built.Count -gt 1) { throw "More than one bridge jar in target: $($built.Name -join ', '). Name one with -BridgeJar." }
+    $BridgeJar = $built[0].FullName
 }
 # A relative path is the caller's, and the host starts in Forge's folder.
 $BridgeJar = (Resolve-Path -LiteralPath $BridgeJar).Path

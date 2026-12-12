@@ -89,36 +89,8 @@ public class AgentSequenceDraftTest {
     @Test(dataProvider = "variants", timeOut = 300_000)
     public void twoSeatsDraft(final SequenceDraft.Variant variant) throws Exception {
         final int port = HOST_PORT + variant.ordinal();
-        server = FServerManager.getInstance();
-        lobby = new ServerGameLobby();
-        server.startServer(port);
-        server.setLobby(lobby);
-        lobby.setListener(new IUpdateable() {
-            @Override
-            public void update(final boolean fullUpdate) {
-                server.updateLobbyState();
-            }
-
-            @Override
-            public void update(final int slot, final LobbySlotType type) {
-            }
-        });
-        // As MatchHost does: the host has no seat, so the first player to join takes its slot.
-        final LobbySlot first = lobby.getSlot(0);
-        first.setType(LobbySlotType.OPEN);
-        first.setName("");
-        first.setIsReady(false);
-        while (lobby.getNumberOfSlots() < 2) {
-            lobby.addSlot();
-        }
-        lobby.setLimitedMode(true);
-
         final BridgeHttp[] seats = {seat(), seat()};
-        for (int i = 0; i < 2; i++) {
-            final BridgeHttp http = seats[i];
-            http.post("/connect", BridgeHttp.body("host", "127.0.0.1", "port", port, "name", variant.name() + i));
-            AgentGameTest.waitFor("seat " + i + " takes a lobby slot", 20_000, () -> http.get("/status").getAsJsonObject("lobby").get("mySlot").getAsInt() >= 0);
-        }
+        openLobby(port, seats, variant.name());
 
         final SequenceDraft draft = SequenceDraft.fromCube(variant, CUBE);
         assertEquals(draft.getNumRounds(), variant.packs);
@@ -194,6 +166,76 @@ public class AgentSequenceDraftTest {
         assertEquals(all.size(), variant.packs * keptPerPack, "cards drafted by the two seats");
     }
 
+    /**
+     * A bridge that was in a draft the host gave up joins another. The seat that picks second is sent its first
+     * pack after the other seat has picked from it, and lists no pick of the draft before.
+     */
+    @Test(timeOut = 120_000)
+    public void aDraftThatWasGivenUpIsForgottenInTheNext() throws Exception {
+        final BridgeHttp[] seats = {seat(), seat()};
+        for (int round = 0; round < 2; round++) {
+            final int port = HOST_PORT + 10 + round;
+            // A new name each time: a seat that left a draft is kept for a reconnect under its name.
+            openLobby(port, seats, "Round" + round + "Seat");
+            lobby.createEvent(EventFormat.BOOSTER_DRAFT);
+            assertTrue(lobby.configureEvent(LimitedPoolType.Custom, SequenceDraft.fromCube(SequenceDraft.Variant.GLIMPSE, CUBE), 0, 0));
+            assertNotNull(lobby.startDraftEvent());
+
+            // The first pack: one seat picks one card, and the other is sent the three that are left.
+            final BridgeHttp[] second = new BridgeHttp[1];
+            AgentGameTest.waitFor("the second seat is sent the pack", 20_000, () -> {
+                for (final BridgeHttp seat : seats) {
+                    final JsonObject pack = seat.get("/draft/pack");
+                    if (pack.get("pickPending").getAsBoolean() && pack.get("packSize").getAsInt() == 4) {
+                        seat.post("/draft/pick", BridgeHttp.body("card", "0", "at", pack.get("at").getAsString()));
+                    } else if (pack.get("pickPending").getAsBoolean() && pack.get("packSize").getAsInt() == 3) {
+                        second[0] = seat;
+                    }
+                }
+                return second[0] != null;
+            });
+            final JsonObject draft = second[0].get("/status").getAsJsonObject("draft");
+            assertEquals(draft.getAsJsonArray("picks").size(), 0, "round " + round + ", the second seat has not picked in this draft: " + draft.getAsJsonArray("picks"));
+            final JsonObject pack = second[0].get("/draft/pack");
+            second[0].post("/draft/pick", BridgeHttp.body("card", "0", "at", pack.get("at").getAsString()));
+            AgentGameTest.waitFor("the second seat's pick is listed", 10_000, () -> second[0].get("/status").getAsJsonObject("draft").getAsJsonArray("picks").size() == 1);
+            // The seats leave and the host gives the draft up.
+            for (final BridgeHttp seat : seats) {
+                seat.post("/disconnect", new JsonObject());
+            }
+            server.stopServer();
+            server = null;
+        }
+    }
+
+    /** The host's clock picks for the seat that is second in a pack, and the pick is listed where it was made. */
+    @Test(timeOut = 120_000)
+    public void aPickTheClockMadeIsListedAtItsPlaceInThePack() throws Exception {
+        final BridgeHttp[] seats = {seat(), seat()};
+        openLobby(HOST_PORT + 12, seats, "Clock");
+        lobby.createEvent(EventFormat.BOOSTER_DRAFT);
+        assertTrue(lobby.configureEvent(LimitedPoolType.Custom, SequenceDraft.fromCube(SequenceDraft.Variant.GLIMPSE, CUBE), 3, 0));
+        assertNotNull(lobby.startDraftEvent());
+        final BridgeHttp[] second = new BridgeHttp[1];
+        AgentGameTest.waitFor("the second seat is sent the pack", 20_000, () -> {
+            for (final BridgeHttp seat : seats) {
+                final JsonObject pack = seat.get("/draft/pack");
+                if (pack.get("pickPending").getAsBoolean() && pack.get("packSize").getAsInt() == 4) {
+                    seat.post("/draft/pick", BridgeHttp.body("card", "0", "at", pack.get("at").getAsString()));
+                } else if (pack.get("pickPending").getAsBoolean() && pack.get("packSize").getAsInt() == 3) {
+                    second[0] = seat;
+                }
+            }
+            return second[0] != null;
+        });
+        AgentGameTest.waitFor("the clock picks for the second seat", 20_000, () -> second[0].get("/status").getAsJsonObject("draft").getAsJsonArray("autoPicks").size() > 0);
+        final String first = second[0].get("/status").getAsJsonObject("draft").getAsJsonArray("autoPicks").get(0).getAsString();
+        assertTrue(first.endsWith("(pack 1 pick 2)"), first);
+        for (final BridgeHttp seat : seats) {
+            seat.post("/disconnect", new JsonObject());
+        }
+    }
+
     @Test
     public void aCubeThatIsTooSmallOrUnknownIsRefused() {
         assertThrows(IllegalArgumentException.class, () -> SequenceDraft.fromCube(SequenceDraft.Variant.GLIMPSE, "No Such Cube"));
@@ -244,6 +286,37 @@ public class AgentSequenceDraftTest {
                 file.delete();
             }
             folder.toFile().delete();
+        }
+    }
+
+    /** A lobby as MatchHost opens it: the host has no seat, so the first player to join takes its slot. */
+    private void openLobby(final int port, final BridgeHttp[] seats, final String name) throws Exception {
+        server = FServerManager.getInstance();
+        lobby = new ServerGameLobby();
+        server.startServer(port);
+        server.setLobby(lobby);
+        lobby.setListener(new IUpdateable() {
+            @Override
+            public void update(final boolean fullUpdate) {
+                server.updateLobbyState();
+            }
+
+            @Override
+            public void update(final int slot, final LobbySlotType type) {
+            }
+        });
+        final LobbySlot first = lobby.getSlot(0);
+        first.setType(LobbySlotType.OPEN);
+        first.setName("");
+        first.setIsReady(false);
+        while (lobby.getNumberOfSlots() < 2) {
+            lobby.addSlot();
+        }
+        lobby.setLimitedMode(true);
+        for (int i = 0; i < seats.length; i++) {
+            final BridgeHttp http = seats[i];
+            http.post("/connect", BridgeHttp.body("host", "127.0.0.1", "port", port, "name", name + i));
+            AgentGameTest.waitFor("seat " + i + " takes a lobby slot", 20_000, () -> http.get("/status").getAsJsonObject("lobby").get("mySlot").getAsInt() >= 0);
         }
     }
 

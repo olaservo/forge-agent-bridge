@@ -29,6 +29,7 @@ import forge.game.phase.PhaseType;
 import forge.game.player.PlayerView;
 import forge.game.spellability.StackItemView;
 import forge.gamemodes.match.GameLobby.GameLobbyData;
+import forge.gamemodes.net.NetworkEventView;
 import forge.gamemodes.match.NextGameDecision;
 import forge.gamemodes.match.Selection;
 import forge.gamemodes.match.YieldUpdate;
@@ -76,6 +77,8 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
     private ScheduledExecutorService heartbeat;
 
     private volatile GameLobbyData lobbyData;
+    /** The event the listed picks were made in. Guarded by draftLock. */
+    private String draftEventId;
     private volatile int mySlot = -1;
 
     /** A chat line. {@code from} is the player who said it, or null for a line from the host itself. */
@@ -451,8 +454,14 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
     public void draftPackArrived(final int seat, final List<PaperCard> pack, final int packNo, final int pickNo, final int timer) {
         synchronized (draftLock) {
             // The first pack of a draft: what is listed belongs to an event before it, also one the host ended without pools.
-            if (draft.pool() != null || (packNo == 1 && pickNo == 0)) {
+            // In a two-player draft a seat's first pack can come after the other seat has picked from it, so the
+            // lobby's event id tells a new draft too.
+            final String eventId = lobbyEventId();
+            if (draft.pool() != null || (packNo == 1 && pickNo == 0) || (eventId != null && !eventId.equals(draftEventId))) {
                 startEvent();
+            }
+            if (eventId != null) {
+                draftEventId = eventId;
             }
             // The host's notice that the seat has picked comes before the seat's next pack. One lost with the connection is not waited for.
             autoPickEcho = false;
@@ -481,8 +490,12 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
 
     @Override
     public void draftAutoPicked(final int seat, final PaperCard card, final int packNo, final int pickInPack) {
-        autoPicks.add(card.getName() + " (pack " + packNo + " pick " + pickInPack + ")");
         synchronized (draftLock) {
+            // Forge 2.0.16 counts the pick from the seat's picks in the whole draft (BoosterDraftHost.addNotifyAutoPick),
+            // which is its place in the pack only when every pack goes round the pod. The pack the seat holds says
+            // where the pick was made, and the notice comes before the seat's next pack.
+            final boolean held = draft.pickPending() && draft.packNumber() > 0;
+            autoPicks.add(card.getName() + " (pack " + (held ? draft.packNumber() : packNo) + " pick " + (held ? draft.pickNumber() : pickInPack) + ")");
             picks.add(card.getName());
             autoPickEcho = true;
             draft = draft.picked();
@@ -509,6 +522,13 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
         // The deck in the slot, if any, was for an earlier match.
         lobbyDeck = null;
         changed();
+    }
+
+    /** The id of the event the lobby shows, or null when it shows none. */
+    private String lobbyEventId() {
+        final GameLobbyData data = lobbyData;
+        final NetworkEventView view = data == null ? null : data.getEventView();
+        return view == null ? null : view.getEventId();
     }
 
     /** Forgets the picks of the event before this one. */

@@ -5,12 +5,9 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Deque;
-import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 
-import forge.deck.CardPool;
 import forge.deck.DeckSection;
 import forge.gamemodes.limited.BoosterDraft;
 import forge.gamemodes.limited.CustomLimited;
@@ -42,7 +39,8 @@ final class SequenceDraft extends BoosterDraft {
      */
     enum Variant {
         ROCHESTER("Rochester", 15, 6, "ABABABABABABABA",
-                "The two seats take turns picking one card from the pack until it is empty."),
+                "The two seats take turns picking one card from the pack until it is empty. "
+                        + "A seat sees the pack only on its turn, so the other seat's picks are not shown."),
         GLIMPSE("Glimpse", 4, 22, "ABBA",
                 "The first seat picks one card, the other seat picks two, and the first seat gets the last card."),
         DOUBLE_ROCHESTER("Double Rochester", 7, 12, "ABBAAAA",
@@ -111,7 +109,6 @@ final class SequenceDraft extends BoosterDraft {
     private final String productName;
     private final Deque<DraftPack> packs = new ArrayDeque<>();
     private final int packCount;
-    private final Map<LimitedPlayer, List<PaperCard>> burned = new IdentityHashMap<>();
 
     /**
      * @param cards the cards in the order they are dealt, so already shuffled. Whole packs are dealt from the
@@ -268,7 +265,9 @@ final class SequenceDraft extends BoosterDraft {
         final DraftPack pack = player.nextChoice();
         final int taken = variant.packSize - pack.size();
         if (variant.burns(taken - 1)) {
-            burned.computeIfAbsent(player, p -> new ArrayList<>()).add(player.getLastPick());
+            // Out of the pool now and not when the draft ends: a host can read a finished draft's pools
+            // before Forge has called postDraftActions.
+            player.getDeck().get(DeckSection.Sideboard).remove(player.getLastPick());
         }
         if (taken >= variant.steps()) {
             // Nobody drafts the rest. The host does not pass an empty pack, and the round ends.
@@ -278,15 +277,4 @@ final class SequenceDraft extends BoosterDraft {
         return variant.first(taken) == variant.first(taken - 1);
     }
 
-    /** The host calls this before it builds the pools. */
-    @Override
-    public void postDraftActions() {
-        super.postDraftActions();
-        for (final Map.Entry<LimitedPlayer, List<PaperCard>> entry : burned.entrySet()) {
-            final CardPool pool = entry.getKey().getDeck().get(DeckSection.Sideboard);
-            for (final PaperCard card : entry.getValue()) {
-                pool.remove(card);
-            }
-        }
-    }
 }
