@@ -105,6 +105,16 @@ final class SequenceDraft extends BoosterDraft {
             return Character.isLowerCase(steps.charAt(step));
         }
 
+        /** Whether a seat ever picks twice in a row from one pack. */
+        boolean picksInARow() {
+            for (int step = 1; step < steps(); step++) {
+                if (first(step) == first(step - 1)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         /** The rules in words, for the host to say in chat. */
         String rules() {
             return title + " draft, " + packs + " packs of " + packSize + " cards, one pack at a time. " + rules
@@ -112,8 +122,11 @@ final class SequenceDraft extends BoosterDraft {
         }
     }
 
+    /** How the description of a two-player draft's product begins. */
+    static final String DESCRIBED = "Two-player draft, ";
+
     private final Variant variant;
-    private final String productName;
+    private final String cube;
     private final Deque<DraftPack> packs = new ArrayDeque<>();
     private final int packCount;
     /** The colours each AI seat drafted for after its last pick that was not a burn. */
@@ -123,10 +136,10 @@ final class SequenceDraft extends BoosterDraft {
      * @param cards the cards in the order they are dealt, so already shuffled. Whole packs are dealt from the
      *     front, as many as the variant has, and the rest is left out.
      */
-    SequenceDraft(final Variant variant, final List<PaperCard> cards, final String productName) {
+    SequenceDraft(final Variant variant, final List<PaperCard> cards, final String cube) {
         super(LimitedPoolType.Custom, 2);
         this.variant = variant;
-        this.productName = productName;
+        this.cube = cube;
         final int count = Math.min(variant.packs, cards.size() / variant.packSize);
         if (count == 0) {
             throw new IllegalArgumentException("a " + variant.title + " pack has " + variant.packSize + " cards, got " + cards.size());
@@ -162,7 +175,7 @@ final class SequenceDraft extends BoosterDraft {
         // What BoosterDraft sets for a cube: the basic lands offered for the deck, and the AI's rankings.
         IBoosterDraft.LAND_SET_CODE[0] = cube.getLandSetCode() == null ? null : FModel.getMagicDb().getEditions().get(cube.getLandSetCode());
         IBoosterDraft.CUSTOM_RANKINGS_FILE[0] = cube.getCustomRankingsFileName();
-        return new SequenceDraft(variant, cards, cube.getName() + ", " + variant.title);
+        return new SequenceDraft(variant, cards, cube.getName());
     }
 
     /**
@@ -220,7 +233,20 @@ final class SequenceDraft extends BoosterDraft {
 
     @Override
     public String getProductName() {
-        return productName;
+        return cube + ", " + variant.title;
+    }
+
+    /** The cube the packs are dealt from. */
+    String cube() {
+        return cube;
+    }
+
+    /**
+     * How the host describes the event's product, in place of Forge's "Custom Cube: " and the product name. Forge
+     * begins every product it describes with the kind of pool, so no cube's name makes a product begin like this.
+     */
+    String description() {
+        return DESCRIBED + variant.title + ": " + cube;
     }
 
     @Override

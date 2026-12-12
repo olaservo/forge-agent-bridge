@@ -233,13 +233,14 @@ public class AgentHostedEventTest {
     @Test(timeOut = 300_000)
     public void aSeatDraftsGlimpseAgainstTheHostsAi() throws Exception {
         host(2, 1, new HostEvent(EventFormat.BOOSTER_DRAFT, "cube", List.of("Cube Tutor 720"), null, 2, 0, 0, SequenceDraft.Variant.GLIMPSE));
-        assertTrue(host.eventLine().matches("MATCH_HOST_EVENT format=draft id=\\w+ pod=2 timer=0 variant=glimpse product=.*Cube Tutor 720, Glimpse"), host.eventLine());
+        assertTrue(host.eventLine().matches("MATCH_HOST_EVENT format=draft id=\\w+ pod=2 timer=0 variant=glimpse product=Two-player draft, Glimpse: Cube Tutor 720"), host.eventLine());
         final BridgeHttp seat = seat();
         seat.post("/sit", BridgeHttp.body("port", hostPort, "name", "GlimpseBot"));
         AgentGameTest.waitFor("the seat is told the rules of the draft", 10_000,
                 () -> chat(seat).contains("This lobby hosts a two-player draft") && chat(seat).contains("Glimpse draft, 22 packs of 4 cards"));
         final String notice = seat.get("/status").getAsJsonObject("lobby").getAsJsonObject("event").get("notice").getAsString();
-        assertTrue(notice.startsWith("This lobby hosts a two-player draft, ") && notice.contains("Glimpse draft, 22 packs of 4 cards"), notice);
+        assertTrue(notice.startsWith("This lobby hosts a two-player draft from the cube Cube Tutor 720. ") && notice.contains("Glimpse draft, 22 packs of 4 cards"), notice);
+        assertEquals(seat.get("/status").getAsJsonObject("lobby").getAsJsonObject("event").get("product").getAsString(), "Two-player draft, Glimpse: Cube Tutor 720");
         seat.post("/lobby/ready", BridgeHttp.body("ready", true));
         assertEquals(draft(seat), 44, "two cards from each of 22 packs");
         assertEquals(seat.get("/draft/pool").get("size").getAsInt(), 44);
@@ -296,6 +297,8 @@ public class AgentHostedEventTest {
         assertEquals(glimpse.answers, List.of("Best of Innistrad"));
         assertEquals(glimpse.pod, 2);
         assertTrue(glimpse.seatsProblem(2) == null && glimpse.seatsProblem(3).contains("two seats"), "a two-player draft has two seats");
+        // Rochester alone takes a clock: no seat picks twice in a row there.
+        assertEquals(HostEvent.fromArgs(new String[] {"--draft", "--cube", "Best of Innistrad", "--variant", "rochester", "--timer", "30"}).timer, 30);
         for (final String[] bad : List.of(
                 new String[] {"--variant", "glimpse"},
                 new String[] {"--draft", "--variant", "glimpse"},
@@ -304,6 +307,8 @@ public class AgentHostedEventTest {
                 new String[] {"--sealed", "--cube", "Best of Innistrad", "--variant", "glimpse"},
                 new String[] {"--draft", "--cube", "Best of Innistrad", "--variant", "glimpse", "--pod", "4"},
                 new String[] {"--draft", "--cube", "Best of Innistrad", "--variant", "pancake", "--timer", "30"},
+                new String[] {"--draft", "--cube", "Best of Innistrad", "--variant", "glimpse", "--timer", "30"},
+                new String[] {"--draft", "--cube", "Best of Innistrad", "--variant", "double-rochester", "--timer", "30"},
                 new String[] {"--draft", "--cube", "Best of Innistrad", "--variant", "grid"})) {
             try {
                 HostEvent.fromArgs(bad);

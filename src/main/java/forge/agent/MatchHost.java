@@ -75,6 +75,7 @@ public final class MatchHost {
     private ServerGameLobby lobby;
     private volatile boolean stopped;
     /** True once the event's pools are with the seats. From then on a match is between the seats still in the lobby. */
+    private volatile boolean eventStarted;
     private volatile boolean eventOver;
     private DialogScript script;
     /** Watches one seat for an advising agent, or null. */
@@ -341,6 +342,10 @@ public final class MatchHost {
                     + ". It set up " + lobby.getCurrentEvent().getProductDescription() + ".");
         }
         script.setUpDone();
+        if (lobby.getCurrentEvent().getDraft() instanceof SequenceDraft sequence) {
+            // What a seat and a Forge client read as the product, and how either tells the draft from a booster draft.
+            lobby.getCurrentEvent().setProductDescription(sequence.description());
+        }
     }
 
     /** The draft with its product, pod size and pick rule, before any seat is in it. */
@@ -375,13 +380,14 @@ public final class MatchHost {
     /** What the event is, for a player who joins. */
     private String eventNotice() {
         final NetworkEvent e = lobby.getCurrentEvent();
-        final String start = " It starts when " + (seats - ai) + " player" + (seats - ai == 1 ? " has" : "s have") + " joined and readied. No deck is needed to ready.";
+        final String start = eventStarted ? " It is under way."
+                : " It starts when " + (seats - ai) + " player" + (seats - ai == 1 ? " has" : "s have") + " joined and readied. No deck is needed to ready.";
         if (e.getDraft() == null) {
             return "This lobby hosts a sealed event, " + e.getProductDescription() + "." + start;
         }
         final String clock = e.getPickTimerSeconds() > 0 ? " Each pick has " + e.getPickTimerSeconds() + " seconds." : " Picks have no clock.";
         if (e.getDraft() instanceof SequenceDraft sequence) {
-            return "This lobby hosts a two-player draft, " + e.getProductDescription() + ". " + sequence.variant().rules() + clock + start;
+            return "This lobby hosts a two-player draft from the cube " + sequence.cube() + ". " + sequence.variant().rules() + clock + start;
         }
         final int pod = e.getDraft().getPodSize();
         final int drafters = pod - seats;
@@ -495,12 +501,15 @@ public final class MatchHost {
             if (lobby.startDraftEvent() == null) {
                 throw new IllegalStateException("Forge did not start the draft. " + script.problem());
             }
+            eventStarted = true;
             final StringBuilder seating = new StringBuilder();
             for (final EventParticipant p : e.getParticipants()) {
                 seating.append(' ').append(p.getSeatIndex()).append('=').append(p.getName());
             }
             log("draft started, seats:" + seating);
             while (!stopped && !lobby.getDraftHost().isFinished()) {
+                // A player who comes back in a new client is told what the event is again.
+                tellJoiners();
                 Thread.sleep(POLL_MILLIS);
             }
             if (stopped) {
@@ -528,6 +537,7 @@ public final class MatchHost {
             }
         } else {
             lobby.startSealedEvent();
+            eventStarted = true;
             unreadyPlayers();
             // Forge sends a sealed pool to each player and none to an AI slot, so an AI slot's pool is opened here.
             final SealedCardPoolGenerator generator = e.getSealedGenerator();
