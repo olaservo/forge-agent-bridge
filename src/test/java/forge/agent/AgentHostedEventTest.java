@@ -265,6 +265,8 @@ public class AgentHostedEventTest {
         assertEquals(draft(seat), 44, "two cards from each of 22 packs");
         assertEquals(seat.get("/draft/pool").get("size").getAsInt(), 44);
         assertEquals(seat.get("/status").getAsJsonObject("draft").getAsJsonArray("picks").size(), 44, "the draft's own pool keeps its picks listed");
+        assertEquals(notice(seat), "", "the line that no deck is needed goes when the pool arrives");
+        assertFalse(seat.get("/status").getAsJsonObject("draft").get("awayDuringDraft").getAsBoolean());
         AgentGameTest.waitFor("the AI slot has the deck it built", 10_000, () -> lobby.getSlot(1).getDeck() != null);
         assertTrue(lobby.getSlot(1).getDeck().getMain().countAll() >= 40, "the AI's deck is a Limited deck");
         AgentGameTest.waitFor("the host unreadies the seat", 10_000, () -> !lobby.getSlot(0).isReady());
@@ -342,6 +344,10 @@ public class AgentHostedEventTest {
         AgentGameTest.waitFor("the seat that left is back", 60_000, () -> notice(away).endsWith("It is under way.")
                 && "CONNECTED".equals(away.get("/status").getAsJsonObject("connection").get("reconnectState").getAsString()));
         assertFalse(pending(away), "the pack went on without the seat: " + away.get("/status").getAsJsonObject("draft"));
+        // Forge picked a card for the seat and told it nothing.
+        assertTrue(away.get("/status").getAsJsonObject("draft").get("awayDuringDraft").getAsBoolean());
+        assertEquals(away.get("/status").getAsJsonObject("draft").getAsJsonArray("picks").size(), 0);
+        assertFalse(other.get("/status").getAsJsonObject("draft").get("awayDuringDraft").getAsBoolean());
     }
 
     private static boolean pending(final BridgeHttp seat) throws Exception {

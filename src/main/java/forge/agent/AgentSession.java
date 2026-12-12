@@ -84,6 +84,8 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
     private volatile String eventNotice;
     /** The event the listed picks were made in. Guarded by draftLock. */
     String draftEventId;
+    /** Whether the connection broke during the draft the picks are listed of. Guarded by {@code draftLock}. */
+    private boolean awayDuringDraft;
     private volatile int mySlot = -1;
 
     /** A chat line. {@code from} is the player who said it, or null for a line from the host itself. */
@@ -436,12 +438,19 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
         if (state == FGameClient.ReconnectState.RECONNECTING) {
             // While the seat is away Forge can pick for it, and the client is not told. The pack is the seat's to
             // pick from again when the host sends it again (BoosterDraftHost.onSeatReconnected).
-            final boolean waiting;
+            final FGameClient c = client;
+            final boolean drafting;
             synchronized (draftLock) {
-                waiting = draft.pickPending();
+                // Forge's client can report a retry after a pack has ended the reconnect, when its 5 s watch ran
+                // out as the pack came (FGameClient.scheduleNextOrFail). That pack waits for its pick.
+                if (c == null || c.getReconnectState() != FGameClient.ReconnectState.RECONNECTING) {
+                    return;
+                }
+                drafting = draft.packNumber() > 0 && draft.pool() == null;
                 draft = draft.picked();
+                awayDuringDraft |= drafting;
             }
-            if (waiting) {
+            if (drafting) {
                 changed();
             }
         } else if (state == FGameClient.ReconnectState.FAILED) {
@@ -503,9 +512,10 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
         synchronized (draftLock) {
             // The first pack of a draft: what is listed belongs to an event before it, also one the host ended without pools.
             // In a two-player draft a seat's first pack can come after the other seat has picked from it, so the
-            // lobby's event id tells a new draft too.
+            // lobby's event id tells a new draft too, when it differs from one known before. A pack can come
+            // before the lobby has shown its event, and the first id seen is then of the picks already listed.
             final String eventId = lobbyEventId();
-            if (draft.pool() != null || (packNo == 1 && pickNo == 0) || (eventId != null && !eventId.equals(draftEventId))) {
+            if (draft.pool() != null || (packNo == 1 && pickNo == 0) || (eventId != null && draftEventId != null && !eventId.equals(draftEventId))) {
                 startEvent();
             }
             if (eventId != null) {
@@ -570,6 +580,8 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
             draft = draft.poolReceived(deck, eventId, path);
             draftEventId = eventId;
         }
+        // The host's line said no deck is needed to ready. With the pool here the match takes a deck built from it.
+        eventNotice = null;
         // The deck in the slot, if any, was for an earlier match.
         lobbyDeck = null;
         changed();
@@ -585,6 +597,7 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
     /** Forgets the picks of the event before this one. */
     private void startEvent() {
         draftEventId = null;
+        awayDuringDraft = false;
         picks.clear();
         autoPicks.clear();
         sentPick = null;
@@ -1373,6 +1386,8 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
             final Map<String, Object> m = Snapshots.draft(draft, picks, autoPicks, withCards);
             // The event the listed picks were made in, so a reader can tell one draft from the next.
             m.put("eventId", draftEventId);
+            // Forge tells a seat nothing of the cards it picked for it while it was gone, also not when it is back.
+            m.put("awayDuringDraft", awayDuringDraft);
             return m;
         }
     }
