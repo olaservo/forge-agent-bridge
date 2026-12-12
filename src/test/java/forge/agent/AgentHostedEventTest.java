@@ -283,6 +283,10 @@ public class AgentHostedEventTest {
         AgentGameTest.waitFor("the drafter who comes back is told the draft is under way", 60_000, () -> notice(seat).endsWith("It is under way."));
         assertTrue(FServerManager.getInstance().getClientBySlotIndex(0) == client, "Forge kept the drafter's client");
         assertTrue(notice(seat).contains("Pancake draft, 18 packs of 11 cards") && notice(seat).contains("burned"), notice(seat));
+        AgentGameTest.waitFor("the seat's client is connected again", 60_000,
+                () -> "CONNECTED".equals(seat.get("/status").getAsJsonObject("connection").get("reconnectState").getAsString()));
+        draft(seat);
+        assertEquals(seat.get("/draft/pool").get("size").getAsInt(), 45, "the drafter who came back finishes the draft");
     }
 
     private static String notice(final BridgeHttp seat) throws Exception {

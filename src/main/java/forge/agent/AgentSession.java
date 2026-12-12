@@ -1,6 +1,7 @@
 package forge.agent;
 
 import java.io.File;
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -386,7 +387,31 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
         if (source == null && message != null && message.startsWith(EVENT_NOTICE)) {
             eventNotice = message;
         }
+        // Forge's draft host, to every seat, when one is back (BoosterDraftHost.addBroadcastReconnect).
+        if (source == null && message != null && message.startsWith(name + " reconnected ") && message.endsWith("picking live again.")) {
+            backInTheDraft();
+        }
         changed();
+    }
+
+    /**
+     * Ends the reconnect of Forge's client in a draft. The client ends one when the host sends the game's view
+     * (GameClientHandler), which a host in a draft does not send. So in Forge 2.0.16 the client asks for its seat
+     * again 5 s after the host gave it back, is refused, and loses the seat. The host's word that the seat is back,
+     * or a pack, is the answer the client waits for.
+     */
+    private void backInTheDraft() {
+        final FGameClient c = client;
+        if (c == null || c.getReconnectState() != FGameClient.ReconnectState.RECONNECTING) {
+            return;
+        }
+        try {
+            final Method resumed = FGameClient.class.getDeclaredMethod("onResumeResponseReceived");
+            resumed.setAccessible(true);
+            resumed.invoke(c);
+        } catch (final ReflectiveOperationException | RuntimeException e) {
+            System.err.println("[agent] could not end the reconnect in the draft: " + e);
+        }
     }
 
     @Override
@@ -461,6 +486,7 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
 
     @Override
     public void draftPackArrived(final int seat, final List<PaperCard> pack, final int packNo, final int pickNo, final int timer) {
+        backInTheDraft();
         synchronized (draftLock) {
             // The first pack of a draft: what is listed belongs to an event before it, also one the host ended without pools.
             // In a two-player draft a seat's first pack can come after the other seat has picked from it, so the
