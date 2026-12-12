@@ -99,9 +99,8 @@ public class AgentSequenceDraftTest {
 
     @Test(dataProvider = "variants", timeOut = 300_000)
     public void twoSeatsDraft(final SequenceDraft.Variant variant) throws Exception {
-        final int port = RiggedMatch.freePort();
         final BridgeHttp[] seats = {seat(), seat()};
-        openLobby(port, seats, variant.name());
+        openLobby(seats, variant.name());
 
         final String steps = STEPS.get(variant);
         final SequenceDraft draft = SequenceDraft.fromCube(variant, CUBE);
@@ -183,9 +182,8 @@ public class AgentSequenceDraftTest {
         final BridgeHttp[] seats = {seat(), seat()};
         final List<String> events = new ArrayList<>();
         for (int round = 0; round < 2; round++) {
-            final int port = RiggedMatch.freePort();
             // A new name each time: a seat that left a draft is kept for a reconnect under its name.
-            openLobby(port, seats, "Round" + round + "Seat");
+            openLobby(seats, "Round" + round + "Seat");
             lobby.createEvent(EventFormat.BOOSTER_DRAFT);
             assertTrue(lobby.configureEvent(LimitedPoolType.Custom, SequenceDraft.fromCube(SequenceDraft.Variant.GLIMPSE, CUBE), 0, 0));
             assertNotNull(lobby.startDraftEvent());
@@ -223,7 +221,7 @@ public class AgentSequenceDraftTest {
     @Test(timeOut = 120_000)
     public void aPickTheClockMadeIsListedAtItsPlaceInThePack() throws Exception {
         final BridgeHttp[] seats = {seat(), seat()};
-        openLobby(RiggedMatch.freePort(), seats, "Clock");
+        openLobby(seats, "Clock");
         lobby.createEvent(EventFormat.BOOSTER_DRAFT);
         assertTrue(lobby.configureEvent(LimitedPoolType.Custom, SequenceDraft.fromCube(SequenceDraft.Variant.GLIMPSE, CUBE), 3, 0));
         assertNotNull(lobby.startDraftEvent());
@@ -334,9 +332,11 @@ public class AgentSequenceDraftTest {
     }
 
     /** A lobby as MatchHost opens it: the host has no seat, so the first player to join takes its slot. */
-    private void openLobby(final int port, final BridgeHttp[] seats, final String name) throws Exception {
+    private void openLobby(final BridgeHttp[] seats, final String name) throws Exception {
         server = FServerManager.getInstance();
         lobby = new ServerGameLobby();
+        // Chosen here, after the seats have their own ports: a port found free earlier can go to a seat's bridge.
+        final int port = RiggedMatch.freePort();
         server.startServer(port);
         server.setLobby(lobby);
         lobby.setListener(new IUpdateable() {
