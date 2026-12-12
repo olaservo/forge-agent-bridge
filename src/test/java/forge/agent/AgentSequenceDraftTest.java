@@ -45,7 +45,6 @@ import forge.model.FModel;
  */
 public class AgentSequenceDraftTest {
 
-    private static final int HOST_PORT = 36781;
     /** A cube that ships with Forge, with more cards than any of the drafts takes. */
     private static final String CUBE = "Cube Tutor 720";
     private FServerManager server;
@@ -100,7 +99,7 @@ public class AgentSequenceDraftTest {
 
     @Test(dataProvider = "variants", timeOut = 300_000)
     public void twoSeatsDraft(final SequenceDraft.Variant variant) throws Exception {
-        final int port = HOST_PORT + variant.ordinal();
+        final int port = RiggedMatch.freePort();
         final BridgeHttp[] seats = {seat(), seat()};
         openLobby(port, seats, variant.name());
 
@@ -184,7 +183,7 @@ public class AgentSequenceDraftTest {
         final BridgeHttp[] seats = {seat(), seat()};
         final List<String> events = new ArrayList<>();
         for (int round = 0; round < 2; round++) {
-            final int port = HOST_PORT + 10 + round;
+            final int port = RiggedMatch.freePort();
             // A new name each time: a seat that left a draft is kept for a reconnect under its name.
             openLobby(port, seats, "Round" + round + "Seat");
             lobby.createEvent(EventFormat.BOOSTER_DRAFT);
@@ -224,7 +223,7 @@ public class AgentSequenceDraftTest {
     @Test(timeOut = 120_000)
     public void aPickTheClockMadeIsListedAtItsPlaceInThePack() throws Exception {
         final BridgeHttp[] seats = {seat(), seat()};
-        openLobby(HOST_PORT + 12, seats, "Clock");
+        openLobby(RiggedMatch.freePort(), seats, "Clock");
         lobby.createEvent(EventFormat.BOOSTER_DRAFT);
         assertTrue(lobby.configureEvent(LimitedPoolType.Custom, SequenceDraft.fromCube(SequenceDraft.Variant.GLIMPSE, CUBE), 3, 0));
         assertNotNull(lobby.startDraftEvent());
