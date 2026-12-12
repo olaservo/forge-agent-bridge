@@ -288,13 +288,19 @@ public class AgentSequenceDraftTest {
     }
 
     @Test
-    public void basicLandsAndCardsThatActInADraftAreNotDealt() {
+    public void basicLandsAndCardsWithNoPlaceInTheDraftAreNotDealt() {
         final List<PaperCard> cube = new ArrayList<>();
         for (final String name : List.of("Lightning Bolt", "Forest", "Wastes", "Cogwork Librarian", "Agent of Acquisitions", "Evolving Wilds")) {
             final PaperCard card = FModel.getMagicDb().getCommonCards().getCard(name);
             assertNotNull(card, name);
             cube.add(card);
         }
+        // A conspiracy, which Forge keeps apart from the cards a deck's main part takes.
+        final PaperCard conspiracy = FModel.getMagicDb().getVariantCards().getCard("Backup Plan");
+        assertNotNull(conspiracy, "Backup Plan");
+        cube.add(conspiracy);
+        // What Forge makes of a name in a cube's list that it has no card for.
+        cube.add(FModel.getMagicDb().getCommonCards().createUnsupportedCard("Lightning Blot"));
         final List<String> dealt = new ArrayList<>();
         for (final PaperCard card : SequenceDraft.dealt(cube)) {
             dealt.add(card.getName());

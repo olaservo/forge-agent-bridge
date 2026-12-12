@@ -148,14 +148,15 @@ final class SequenceDraft extends BoosterDraft {
         final CustomLimited cube = cube(new File(ForgeConstants.DRAFT_DIR), cubeName);
         final List<PaperCard> all = cube.getCardPool().toFlatList();
         final List<PaperCard> cards = dealt(all);
-        final List<String> acting = new ArrayList<>();
+        final List<String> out = new ArrayList<>();
         for (final PaperCard card : all) {
-            if (actsInDraft(card) && !acting.contains(card.getName())) {
-                acting.add(card.getName());
+            final String why = leftOut(card);
+            if (why != null && !out.contains(card.getName() + " (" + why + ")")) {
+                out.add(card.getName() + " (" + why + ")");
             }
         }
-        if (!acting.isEmpty()) {
-            System.err.println("[match-host] left out of the " + variant.title + " draft, since they act during a draft: " + String.join("; ", acting));
+        if (!out.isEmpty()) {
+            System.err.println("[match-host] left out of the " + variant.title + " draft: " + String.join("; ", out));
         }
         if (cards.size() < variant.cards()) {
             throw new IllegalArgumentException("a " + variant.title + " draft takes " + variant.cards() + " cards and the cube "
@@ -169,23 +170,33 @@ final class SequenceDraft extends BoosterDraft {
     }
 
     /**
-     * The cards of a cube that are dealt: not the basic lands, and not the cards that act during a draft, such
-     * as Cogwork Librarian. Forge applies those as the card is picked, by keeping the pack with the seat or
-     * changing what is in it, and the sequence here has one seat and one pack size for each step.
+     * The cards of a cube that are dealt: not the basic lands, and not the cards {@link #leftOut} names.
      */
     static List<PaperCard> dealt(final List<PaperCard> cube) {
         final List<PaperCard> cards = new ArrayList<>();
         for (final PaperCard card : cube) {
-            if (!PaperCardPredicates.IS_BASIC_LAND.test(card) && !actsInDraft(card)) {
+            if (!PaperCardPredicates.IS_BASIC_LAND.test(card) && leftOut(card) == null) {
                 cards.add(card);
             }
         }
         return cards;
     }
 
-    private static boolean actsInDraft(final PaperCard card) {
+    /**
+     * Why a card of a cube is not dealt, or null when it is. A card that acts during a draft, such as Cogwork
+     * Librarian: Forge applies those as the card is picked, by keeping the pack with the seat or changing what is in
+     * it, and the sequence here has one seat and one pack size for each step. A conspiracy, which a deck built
+     * from the pool has no place for. A name Forge has no card for, which it reads from a cube as a card with no rules.
+     */
+    static String leftOut(final PaperCard card) {
+        if (card.getRules().isUnsupported()) {
+            return "not a card Forge has";
+        }
         final Iterable<String> actions = card.getRules().getMainPart().getDraftActions();
-        return actions != null && actions.iterator().hasNext();
+        if (actions != null && actions.iterator().hasNext()) {
+            return "acts during a draft";
+        }
+        return card.getRules().getType().isConspiracy() ? "a conspiracy" : null;
     }
 
     /** The cube of that name among the {@code .draft} files of a folder. Only that file is parsed in full. */

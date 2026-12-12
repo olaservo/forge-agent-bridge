@@ -284,6 +284,16 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
         name = name0;
         closeReason = null;
         eventNotice = null;
+        synchronized (draftLock) {
+            // A new client knows nothing of a draft this one was in. A seat it takes back can be sent a pack before
+            // the lobby says which event it is, and the picks then listed would pass for picks of that draft. A
+            // pool stays: its deck can still be built for a match in a lobby the seat comes back to.
+            if (draft.pool() == null) {
+                startEvent();
+                awayInEvent = null;
+                draft = DraftState.NONE;
+            }
+        }
         final FGameClient c = new FGameClient(name0, gui, host0, port0);
         c.addLobbyListener(this);
         c.setDraftHandler(this);
