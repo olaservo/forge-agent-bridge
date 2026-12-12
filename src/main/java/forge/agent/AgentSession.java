@@ -528,6 +528,8 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
                 startEvent();
             }
             draft = draft.poolReceived(deck, eventId, path);
+            // A sealed pool after a draft is of another event, and the draft's picks are off the list.
+            draftEventId = eventId;
         }
         // The deck in the slot, if any, was for an earlier match.
         lobbyDeck = null;

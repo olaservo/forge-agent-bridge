@@ -27,6 +27,7 @@ import forge.gamemodes.net.NetworkEvent;
 import forge.gamemodes.net.event.MessageEvent;
 import forge.gamemodes.net.event.UpdateLobbyPlayerEvent;
 import forge.gamemodes.net.server.FServerManager;
+import forge.gamemodes.net.server.RemoteClient;
 import forge.gamemodes.net.server.ServerGameLobby;
 import forge.gamemodes.quest.QuestController;
 import forge.gui.GuiBase;
@@ -67,7 +68,8 @@ public final class MatchHost {
     private final HostEvent event;
     private final FServerManager server = FServerManager.getInstance();
     private final Map<Integer, Deck> refused = new HashMap<>();
-    private final Set<Integer> told = new HashSet<>();
+    /** The client in each slot that has been told of the event and the AI seats. */
+    private final Map<Integer, RemoteClient> told = new HashMap<>();
     private final Set<Integer> deckless = new HashSet<>();
     private ServerGameLobby lobby;
     private volatile boolean stopped;
@@ -646,9 +648,11 @@ public final class MatchHost {
      */
     private void tellJoiners() {
         for (int i = 0; (ai > 0 || event != null) && i < lobby.getNumberOfSlots(); i++) {
+            final RemoteClient client = server.getClientBySlotIndex(i);
             if (lobby.getSlot(i).getType() != LobbySlotType.REMOTE) {
                 told.remove(i);
-            } else if (server.getClientBySlotIndex(i) != null && told.add(i)) {
+            } else if (client != null && told.put(i, client) != client) {
+                // By client and not by slot: a player can take the slot another left between two looks at it.
                 // A slot reads REMOTE a moment before Forge maps its client to it, and until then a message
                 // for the slot reaches nobody.
                 if (event != null && !eventOver) {
