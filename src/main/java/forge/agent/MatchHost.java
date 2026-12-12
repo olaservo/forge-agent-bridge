@@ -54,6 +54,8 @@ public final class MatchHost {
 
     private static final long POLL_MILLIS = 250;
     private static final long START_DELAY_MILLIS = 3000;
+    /** The most slots a Forge lobby holds (GameLobby.MAX_PLAYERS). */
+    private static final int MAX_SEATS = 8;
 
     private final int port;
     private final int seats;
@@ -155,8 +157,8 @@ public final class MatchHost {
                 ParentWatch.exitWithParent("[match-host]");
             }
         }
-        if (seats < 2) {
-            System.err.println("[match-host] --seats takes 2 or more, got " + seats);
+        if (seats < 2 || seats > MAX_SEATS) {
+            System.err.println("[match-host] --seats takes 2 to " + MAX_SEATS + ", got " + seats);
             System.exit(2);
         }
         if (games != 1 && games != 3 && games != 5) {
@@ -309,8 +311,17 @@ public final class MatchHost {
         // It stays for the life of the host: a message Forge would show in a dialog is logged.
         gui.script = script;
         lobby.createEvent(event.format);
-        final BoosterDraft draft = event.isDraft() ? buildDraft() : null;
-        if (!lobby.configureEvent(event.poolType(), draft, event.timer, event.grace)) {
+        final boolean configured;
+        try {
+            final BoosterDraft draft = event.isDraft() ? buildDraft() : null;
+            configured = lobby.configureEvent(event.poolType(), draft, event.timer, event.grace);
+        } catch (final IllegalArgumentException e) {
+            throw e;
+        } catch (final RuntimeException e) {
+            // Forge's own complaint about the product, such as a block with a number of packs it has no sealed pool for.
+            throw new IllegalArgumentException("Forge could not set up the " + event.formatName() + " event: " + e.getMessage() + " " + script.problem(), e);
+        }
+        if (!configured) {
             throw new IllegalArgumentException("Forge could not set up the " + event.formatName() + " event. " + script.problem());
         }
         if (!script.unused().isEmpty()) {
@@ -402,6 +413,21 @@ public final class MatchHost {
     }
 
     /**
+     * A player who lost the connection during the draft and was not back when it ended. Forge picked for them,
+     * kept their slot and sent their pool to nobody, so the slot is opened and the others are not left waiting on it.
+     */
+    private void freeAbsentDrafters() {
+        for (int i = 0; i < lobby.getNumberOfSlots(); i++) {
+            final LobbySlot slot = lobby.getSlot(i);
+            if (slot.getType() == LobbySlotType.REMOTE && server.getClientBySlotIndex(i) == null) {
+                final String name = slot.getName();
+                lobby.disconnectPlayer(i);
+                say(name + " was not connected when the draft ended and has no pool. The slot is open again.");
+            }
+        }
+    }
+
+    /**
      * A seat is still ready from before the event. Readying again says its deck is built. This runs as soon as
      * the pools are out, and a seat that set its deck before it is unreadied all the same.
      */
@@ -456,10 +482,14 @@ public final class MatchHost {
             if (stopped) {
                 return;
             }
+            // The draft reads finished just before Forge sends the pools (BoosterDraftHost.addFinishDraft), so
+            // the lobby changes below wait a moment for them to go out first.
+            Thread.sleep(POLL_MILLIS);
             // Forge 2.0.16 leaves a finished draft in the phase DRAFTING, and while it reads that a player who
             // leaves keeps the slot for a reconnect that the draft no longer waits for (FServerManager.channelInactive).
             // In the phase a sealed event ends in, a player who leaves frees the slot.
             e.setPhase(EventPhase.POOL_DISTRIBUTION);
+            freeAbsentDrafters();
             unreadyPlayers();
             final CardEdition lands = IBoosterDraft.LAND_SET_CODE[0];
             final List<LimitedPlayer> players = draft.getAllPlayers();
@@ -618,7 +648,7 @@ public final class MatchHost {
                 told.remove(i);
             } else if (server.getClientBySlotIndex(i) != null && told.add(i)) {
                 // A slot reads REMOTE a moment before Forge maps its client to it, and until then a message
-                // for the slot goes to the host's own listener.
+                // for the slot reaches nobody.
                 if (event != null && !eventOver) {
                     server.sendToSlot(i, new MessageEvent(eventNotice()));
                 }
