@@ -21,11 +21,14 @@ import forge.gamemodes.limited.LimitedPlayer;
 import forge.gamemodes.limited.LimitedPlayerAI;
 import forge.gamemodes.limited.SealedCardPoolGenerator;
 import forge.gamemodes.limited.SealedDeckBuilder;
+import forge.gamemodes.match.GameLobby.GameLobbyData;
 import forge.gamemodes.match.LobbySlot;
 import forge.gamemodes.match.LobbySlotType;
+import forge.gamemodes.net.ChatMessage;
 import forge.gamemodes.net.EventParticipant;
 import forge.gamemodes.net.EventPhase;
 import forge.gamemodes.net.NetworkEvent;
+import forge.gamemodes.net.client.ClientGameLobby;
 import forge.gamemodes.net.draft.BoosterDraftHost;
 import forge.gamemodes.net.event.MessageEvent;
 import forge.gamemodes.net.event.ReceiveEventPoolEvent;
@@ -36,6 +39,7 @@ import forge.gamemodes.net.server.ServerGameLobby;
 import forge.gamemodes.quest.QuestController;
 import forge.gui.GuiBase;
 import forge.gui.interfaces.IDraftEventHandler;
+import forge.interfaces.ILobbyListener;
 import forge.interfaces.IUpdateable;
 import forge.item.PaperCard;
 import forge.item.PreconDeck;
@@ -471,8 +475,9 @@ public final class MatchHost {
      * <p>It takes three looks in a row, since Forge shares no lock for this. The first only notes the slot: a
      * slot reads REMOTE a moment before Forge maps a joining client to it. The second asks Forge to drop the
      * record it keeps of the lost client, and either that or the player's login takes the record, never both.
-     * The third opens a slot Forge had no record for, by when a login that took the record has its client mapped.
-     * That last step is not safe against a login in the same instant, which only Forge could make it.
+     * The third asks again and opens the slot itself only when Forge answers that it keeps no lost client at all,
+     * since a record left behind would give a later login the slot back. That last step is not safe against a
+     * login in the same instant, which only Forge could make it.
      */
     private void freeAbsentPlayers() {
         for (int i = 0; i < lobby.getNumberOfSlots(); i++) {
@@ -485,25 +490,69 @@ public final class MatchHost {
             if (looks == 1) {
                 continue;
             }
+            if (looks > 3) {
+                continue;
+            }
             final String name = slot.getName();
             final boolean poolless = undelivered.containsKey(i);
-            if (looks == 2) {
-                // Forge keeps the lost client under its name and gives a login with that name the old slot
-                // back, whoever holds the slot by then. Its /skipreconnect drops that record and opens the slot.
-                try {
-                    server.handleCommand("/skipreconnect " + name);
-                } catch (final RuntimeException e) {
-                    // Forge finds the record and then takes it, and a login in between leaves it nothing to take.
-                    log(name + " logged in again as the host asked Forge to drop the slot");
+            // Forge keeps the lost client under its login name and gives a login with that name the old slot
+            // back, whoever holds the slot by then. Its /skipreconnect drops that record and opens the slot.
+            String answer = askForge("/skipreconnect " + name);
+            if (answer != null && answer.startsWith("No disconnected player named") && nobodyIn(i)) {
+                // The record is not under the slot's name when the player renamed the slot, or when the name
+                // starts or ends with a space, which Forge trims from the command. With one lost client Forge
+                // needs no name.
+                answer = askForge("/skipreconnect");
+            }
+            if (looks == 3 && nobodyIn(i)) {
+                if ("No players are currently disconnected.".equals(answer)) {
+                    lobby.disconnectPlayer(i);
+                } else {
+                    log("slot " + i + " is left to " + name + ", who is not connected: Forge keeps lost clients the host cannot name");
                 }
-            } else {
-                lobby.disconnectPlayer(i);
             }
             if (lobby.getSlot(i).getType() != LobbySlotType.REMOTE) {
                 absent.remove(i);
                 say(name + (poolless ? " was not connected when the draft ended and has no pool." : " is not connected.") + " The slot is open again.");
             }
         }
+    }
+
+    private boolean nobodyIn(final int i) {
+        return lobby.getSlot(i).getType() == LobbySlotType.REMOTE && server.getClientBySlotIndex(i) == null;
+    }
+
+    /** Gives Forge a host command and returns what it said in chat, which is how it answers one. */
+    private String askForge(final String command) {
+        final String[] said = new String[1];
+        server.setLobbyListener(new ILobbyListener() {
+            @Override
+            public void message(final String source, final String message, final ChatMessage.MessageType type) {
+                said[0] = message;
+            }
+
+            @Override
+            public void update(final GameLobbyData state, final int slot) {
+            }
+
+            @Override
+            public void close() {
+            }
+
+            @Override
+            public ClientGameLobby getLobby() {
+                return null;
+            }
+        });
+        try {
+            server.handleCommand(command);
+        } catch (final RuntimeException e) {
+            // Forge finds the record and then takes it, and a login in between leaves it nothing to take.
+            log("a player logged in again as the host asked Forge to drop a slot");
+        } finally {
+            server.setLobbyListener(null);
+        }
+        return said[0];
     }
 
     /**
