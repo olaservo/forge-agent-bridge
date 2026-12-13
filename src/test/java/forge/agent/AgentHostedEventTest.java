@@ -429,6 +429,8 @@ public class AgentHostedEventTest {
         ((Channel) channel.get(client)).close();
         AgentGameTest.waitFor("the seat that left is back", 60_000, () -> notice(waiter).endsWith("It is under way.")
                 && "CONNECTED".equals(waiter.get("/status").getAsJsonObject("connection").get("reconnectState").getAsString()));
+        assertFalse(pending(waiter), "the other seat still holds the pack");
+        assertTrue(waiter.get("/status").getAsJsonObject("draft").get("awayDuringDraft").getAsBoolean(), "marked before its first pack: " + waiter.get("/status"));
         final JsonObject d = starter.get("/status").getAsJsonObject("draft");
         starter.post("/draft/pick", BridgeHttp.body("card", "0", "at", d.get("at").getAsString()));
         AgentGameTest.waitFor("the seat that left has its first pack", 30_000, () -> pending(waiter));

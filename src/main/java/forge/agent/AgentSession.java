@@ -91,6 +91,12 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
      * sends again when the seat is back, which can be its first, does not take the mark away. Guarded by {@code draftLock}.
      */
     private String awayInEvent;
+    /**
+     * The booster draft the lobby had set up when the connection broke with no sign yet that it had begun. Forge's
+     * draft host answers a seat that comes back during a draft with a line of its own, which makes this the event
+     * the seat was away in. Guarded by {@code draftLock}.
+     */
+    private String awayIfDrafting;
     private volatile int mySlot = -1;
 
     /** A chat line. {@code from} is the player who said it, or null for a line from the host itself. */
@@ -291,6 +297,7 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
             if (draft.pool() == null) {
                 startEvent();
                 awayInEvent = null;
+                awayIfDrafting = null;
                 draft = DraftState.NONE;
             }
         }
@@ -407,6 +414,12 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
         // Forge's draft host, to every seat, when one is back (BoosterDraftHost.addBroadcastReconnect). Only the line
         // about this seat is the answer: another seat can come back while this one is still asking.
         if (source == null && message != null && message.startsWith(seatName() + " reconnected ") && message.endsWith("picking live again.")) {
+            synchronized (draftLock) {
+                if (awayIfDrafting != null) {
+                    awayInEvent = awayIfDrafting;
+                    awayIfDrafting = null;
+                }
+            }
             backInTheDraft();
         }
         changed();
@@ -465,11 +478,11 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
             final FGameClient c = client;
             // A draft the lobby says is on, so that a seat that has had no pack of it yet is marked too. MatchHost
             // sends the lobby when the draft starts. Forge 2.0.16 does not, and a client of its own host still
-            // reads LOBBY_GATHER in a draft, where only a seat that has had a pack is marked.
+            // reads LOBBY_GATHER in a draft. There a seat with no pack yet is marked when the draft host says it is back.
             final GameLobbyData data = lobbyData;
             final NetworkEventView view = data == null ? null : data.getEventView();
-            final String drafting = view != null && view.getFormat() == EventFormat.BOOSTER_DRAFT && view.getPhase() == EventPhase.DRAFTING
-                    ? view.getEventId() : null;
+            final String booster = view != null && view.getFormat() == EventFormat.BOOSTER_DRAFT ? view.getEventId() : null;
+            final String drafting = booster != null && view.getPhase() == EventPhase.DRAFTING ? booster : null;
             final String away;
             synchronized (draftLock) {
                 // Forge's client can report a retry after a pack has ended the reconnect, when its 5 s watch ran
@@ -483,6 +496,8 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
                 if (away != null) {
                     awayInEvent = away;
                 }
+                // The draft can have begun with the lobby that says so still on its way here.
+                awayIfDrafting = away == null && booster != null && !booster.equals(draft.poolEventId()) ? booster : null;
             }
             if (away != null) {
                 changed();
@@ -1420,7 +1435,8 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
             // The event the listed picks were made in, so a reader can tell one draft from the next.
             m.put("eventId", draftEventId);
             // Forge tells a seat nothing of the cards it picked for it while it was gone, also not when it is back.
-            m.put("awayDuringDraft", awayInEvent != null && awayInEvent.equals(draftEventId));
+            // By the lobby's event too: a seat that left before its first pack has no draft of its own yet.
+            m.put("awayDuringDraft", awayInEvent != null && (awayInEvent.equals(draftEventId) || awayInEvent.equals(lobbyEventId())));
             return m;
         }
     }
