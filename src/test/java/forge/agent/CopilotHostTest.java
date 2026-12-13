@@ -48,6 +48,8 @@ public class CopilotHostTest {
 
     private static final String WATCHED = "Johnny";
     private static final String OPPONENT = "Opponent";
+    /** The life of the other seat at which a seat stops attacking, so that the game outlasts the test. */
+    private static final int SPARED_AT = 12;
     private static final String TOKEN = "test-token-7f3a";
     private static final String WATCHED_DECK = String.join("\n",
             "[metadata]",
@@ -195,7 +197,7 @@ public class CopilotHostTest {
                 // the other player is acting
             } else if ("Auto".equals(buttons.get("ok").getAsString())) {
                 act(okEnabled ? "ok" : "cancel", null);
-            } else if (attacks && myTurn && "COMBAT_DECLARE_ATTACKERS".equals(phase) && okEnabled && tried.add(turn + "attack")) {
+            } else if (attacks && RiggedMatch.player(g, false).get("life").getAsInt() > SPARED_AT && myTurn && "COMBAT_DECLARE_ATTACKERS".equals(phase) && okEnabled && tried.add(turn + "attack")) {
                 act("alphaStrike", null);
             } else if (okEnabled && myMain && !settled) {
                 // OK here would pass priority and leave the main phase
@@ -374,11 +376,12 @@ public class CopilotHostTest {
         int secrecy = 0;
         int bothHidden = 0;
         boolean scry = false;
+        boolean attackCompared = false;
         String largest = "";
         String withDialog = null;
         final long deadline = System.currentTimeMillis() + 240_000;
-        while (compared < 12 || comparedTurns.size() < 3 || watched.castOnce.size() < watched.spells.length || !scry) {
-            assertTrue(System.currentTimeMillis() < deadline, "not enough comparisons in time: " + compared + " in turns " + comparedTurns + ", cast " + watched.castOnce + ", scry dialog seen " + scry);
+        while (compared < 12 || comparedTurns.size() < 3 || !attackCompared || watched.castOnce.size() < watched.spells.length || !scry) {
+            assertTrue(System.currentTimeMillis() < deadline, "not enough comparisons in time: " + compared + " in turns " + comparedTurns + ", cast " + watched.castOnce + ", scry dialog seen " + scry + ", attack prompt compared " + attackCompared);
 
             // no hidden card of the opponent by name; the copilot is read first, so a card played since is not counted
             final String json = copilot.get("/copilot").toString();
@@ -429,6 +432,8 @@ public class CopilotHostTest {
                 if (difference == null) {
                     compared++;
                     comparedTurns.add(client.get("turn").getAsInt());
+                    // Forge shows this prompt twice, and both count it once.
+                    attackCompared |= client.get("prompt").getAsString().startsWith("Select creatures to attack");
                     comparedPrompts.add(client.get("prompt").getAsString().replace('\n', '|').replaceAll("[0-9]+", "#") + " " + client.get("buttons"));
                 } else if (attempt == 3) {
                     throw new AssertionError("the copilot differs from the seat's client: " + difference);

@@ -62,8 +62,8 @@ public class AgentCombatSignalsTest {
         boolean priorityCounted = false;
         boolean unblocked = false;
         boolean blocked = false;
-        int lastMain = -1;
-        int lastMainTurn = -1;
+        int lastPriority = -1;
+        int lastPriorityTurn = -1;
         final long deadline = System.currentTimeMillis() + 360_000;
         while (!(attackPrompt && priorityCounted && unblocked && blocked)) {
             final JsonObject g = match.next();
@@ -82,15 +82,16 @@ public class AgentCombatSignalsTest {
             final boolean blockPrompt = okEnabled && !myTurn && !priority && "COMBAT_DECLARE_BLOCKERS".equals(phase) && g.has("combat")
                     && !g.getAsJsonArray("combat").isEmpty() && g.get("pendingDecision") == null;
 
-            if (okEnabled && myTurn && priority && phase.startsWith("MAIN1")) {
-                lastMain = count;
-                lastMainTurn = turn;
+            // The main phase, or the beginning of combat when the host asks there too.
+            if (okEnabled && myTurn && priority) {
+                lastPriority = count;
+                lastPriorityTurn = turn;
             }
             if (!attackPrompt && okEnabled && myTurn && "COMBAT_DECLARE_ATTACKERS".equals(phase) && prompt.startsWith("Select creatures to attack")
                     && attacker(me) != null) {
-                // Forge's InputAttack sent this prompt twice. Nothing else was sent since the OK in the main phase.
-                assertEquals(lastMainTurn, turn, "the main phase prompt of this turn was seen before the attack prompt: " + g);
-                assertEquals(count, lastMain + 1, "the attack prompt counts once: " + g);
+                // Forge's InputAttack sent this prompt twice. Nothing else was sent since the OK at the last priority prompt.
+                assertEquals(lastPriorityTurn, turn, "a priority prompt of this turn was seen before the attack prompt: " + g);
+                assertEquals(count, lastPriority + 1, "the attack prompt counts once: " + g);
                 final long revision = revision();
                 match.hostPrompts(prompt);
                 AgentGameTest.waitFor("the bridge has the prompt the host showed again", 5_000, () -> revision() > revision);

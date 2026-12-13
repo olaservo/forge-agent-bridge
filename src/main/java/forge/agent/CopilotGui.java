@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
 
@@ -14,6 +15,7 @@ import forge.game.player.DelayedReveal;
 import forge.game.player.PlayerView;
 import forge.game.spellability.SpellAbilityView;
 import forge.gamemodes.match.Selection;
+import forge.gamemodes.match.input.InputAttack;
 import forge.gamemodes.net.server.RemoteClient;
 import forge.gamemodes.net.server.RemoteClientGuiGame;
 import forge.gui.interfaces.IGuiGame;
@@ -113,13 +115,29 @@ final class CopilotGui extends RemoteClientGuiGame {
         super.openView(myPlayers);
     }
 
+    /**
+     * True while Forge's InputAttack starts, when it shows its prompt twice. The seat's client counts that once
+     * ({@link AgentGuiGame}), and so does the copilot. A click in the attack shows the prompt outside showMessage.
+     */
+    private static boolean attackStarts() {
+        return StackWalker.getInstance().walk(frames -> frames.anyMatch(
+                f -> f.getClassName().equals(InputAttack.class.getName()) && f.getMethodName().equals("showMessage")));
+    }
+
     @Override
     public void showPromptMessage(final PlayerView playerView, final String message, final CardView card) {
+        final boolean attackStarts = attackStarts();
         keep(() -> {
-            prompt = message == null ? "" : message;
-            promptCard = CopilotView.name(card, viewer);
+            final String text = message == null ? "" : message;
+            final String name = CopilotView.name(card, viewer);
+            final boolean again = attackStarts && !waiting && Boolean.TRUE.equals(buttons.get("okEnabled")) && text.equals(prompt)
+                    && Objects.equals(name, promptCard);
+            prompt = text;
+            promptCard = name;
             waiting = false;
-            promptCount.incrementAndGet();
+            if (!again) {
+                promptCount.incrementAndGet();
+            }
         });
         super.showPromptMessage(playerView, message, card);
     }
