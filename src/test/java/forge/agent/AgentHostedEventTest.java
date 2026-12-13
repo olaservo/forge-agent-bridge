@@ -212,6 +212,8 @@ public class AgentHostedEventTest {
         lobby.getCurrentEvent().setPhase(EventPhase.LOBBY_GATHER);
         drops.post("/disconnect", new JsonObject());
         AgentGameTest.waitFor("Forge opens the slot", 10_000, () -> lobby.getSlot(1).getType() == LobbySlotType.OPEN);
+        // Another player in the slot does not make the seat live again: that player was not sent the pack.
+        seat().post("/sit", BridgeHttp.body("port", hostPort, "name", "LateBot"));
         lobby.getCurrentEvent().setPhase(EventPhase.DRAFTING);
 
         assertTrue(draft(stays) > 0, "the seat that stayed drafts to the end");
