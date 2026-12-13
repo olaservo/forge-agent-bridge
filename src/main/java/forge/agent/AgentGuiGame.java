@@ -140,8 +140,8 @@ final class AgentGuiGame extends SeatGuiGame {
     /** Null until the first game of a match ends. */
     volatile Score score;
     /**
-     * The lines the game log held when this game opened. Forge's client keeps one log through the games of a
-     * match, so the lines before this are from earlier games.
+     * The lines the game log held when this game opened. Forge 2.0.16's client keeps one log through the games of a
+     * match, so the lines before this are from earlier games. From 2.0.17 each game has its own.
      */
     volatile int logStart;
 

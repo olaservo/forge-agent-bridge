@@ -88,6 +88,7 @@
                 <configuration>
                     <workingDirectory>${forge.home}</workingDirectory>
                     <systemPropertyVariables>
+                        <forge.api>${forge.api}</forge.api>
                         <agent.fixtures>${agent.fixtures}</agent.fixtures>
                         <agent.soak.dir>${agent.soak.dir}</agent.soak.dir>
                     </systemPropertyVariables>

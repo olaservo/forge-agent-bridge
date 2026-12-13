@@ -221,8 +221,9 @@ public class AgentBestOfThreeTest {
         for (final BridgeHttp seat : List.of(first, second)) {
             final JsonObject g = seat.get("/game");
             assertMatch(g, number, firstWins, secondWins, false);
-            // Forge's client keeps one game log through the match, and logStart says where this game's lines begin.
-            assertEquals(g.get("logStart").getAsInt(), (int) logAtGameOver.getOrDefault(seat, 0), "the log lines before game " + number + ": " + seat.get("/game/log"));
+            // Forge 2.0.16's client keeps one game log through the match, and logStart says where this game's lines begin.
+            // From 2.0.17 each game has its own log.
+            assertEquals(g.get("logStart").getAsInt(), RiggedMatch.FORGE_2_0_16 ? (int) logAtGameOver.getOrDefault(seat, 0) : 0, "the log lines before game " + number + ": " + seat.get("/game/log"));
             final JsonArray lines = seat.get("/game/log", Map.of("since", g.get("logStart").getAsString())).getAsJsonArray("log");
             assertFalse(lines.toString().contains("Match Result"), "the lines of game " + number + " have no earlier result: " + lines);
         }
