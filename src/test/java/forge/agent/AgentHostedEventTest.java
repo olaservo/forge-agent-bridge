@@ -170,6 +170,29 @@ public class AgentHostedEventTest {
                 () -> chat(drops).contains("The draft event of this lobby is over"));
     }
 
+    /**
+     * Forge keeps a login name as it was typed and trims the name in its /skipreconnect, so the host cannot name
+     * a lost client whose name ends in a space. It has Forge drop its one lost client without a name.
+     */
+    @Test(timeOut = 300_000)
+    public void aDrafterWhoseNameEndsInASpaceLosesTheSlotToo() throws Exception {
+        host(2, 0, new HostEvent(EventFormat.BOOSTER_DRAFT, "block", List.of(), "M11", 2, 0, 0));
+        final BridgeHttp stays = seat();
+        final BridgeHttp drops = seat();
+        stays.post("/sit", BridgeHttp.body("port", hostPort, "name", "StayBot"));
+        drops.post("/sit", BridgeHttp.body("port", hostPort, "name", "DropBot "));
+        AgentGameTest.waitFor("the name keeps its space", 10_000, () -> "DropBot ".equals(lobby.getSlot(1).getName()));
+        stays.post("/lobby/ready", BridgeHttp.body("ready", true));
+        drops.post("/lobby/ready", BridgeHttp.body("ready", true));
+        AgentGameTest.waitFor("the draft starts", 20_000, () -> drops.get("/status").getAsJsonObject("draft").get("pickPending").getAsBoolean());
+        drops.post("/disconnect", new JsonObject());
+
+        assertTrue(draft(stays) > 0, "the seat that stayed drafts to the end");
+        AgentGameTest.waitFor("the host opens the slot of the drafter who dropped", 10_000,
+                () -> lobby.getSlot(1).getType() == LobbySlotType.OPEN && chat(stays).contains("was not connected when the draft ended"));
+        assertTrue(chat(stays).contains("Host forced AI takeover for DropBot ."), "Forge dropped its record of the lost client");
+    }
+
     /** The host waits for the thread that sends the pools to leave Forge's draft host. */
     @Test
     public void theHostSeesAThreadInsideAClass() throws Exception {
