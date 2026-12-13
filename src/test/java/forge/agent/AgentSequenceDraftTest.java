@@ -28,6 +28,7 @@ import forge.gamemodes.match.LobbySlot;
 import forge.gamemodes.match.LobbySlotType;
 import forge.gamemodes.net.EventFormat;
 import forge.gamemodes.net.EventPhase;
+import forge.gamemodes.net.draft.BoosterDraftHost;
 import forge.gamemodes.net.server.FServerManager;
 import forge.gamemodes.net.server.ServerGameLobby;
 import forge.gui.GuiBase;
@@ -78,6 +79,7 @@ public class AgentSequenceDraftTest {
 
     @AfterMethod(alwaysRun = true)
     public void tearDown() {
+        giveUpTheDraft();
         for (final AgentBridge b : bridges) {
             b.stop();
         }
@@ -86,6 +88,18 @@ public class AgentSequenceDraftTest {
             server.stopServer();
             server = null;
         }
+    }
+
+    /**
+     * Forge's stopServer leaves a draft host's clocks running. One that runs out later picks for its seat and
+     * sends the pack on through the server, which is the one the next lobby uses.
+     */
+    private void giveUpTheDraft() {
+        final BoosterDraftHost draftHost = lobby == null ? null : lobby.getDraftHost();
+        if (draftHost != null) {
+            draftHost.shutdown();
+        }
+        lobby = null;
     }
 
     @DataProvider
@@ -212,6 +226,7 @@ public class AgentSequenceDraftTest {
             for (final BridgeHttp seat : seats) {
                 seat.post("/disconnect", new JsonObject());
             }
+            giveUpTheDraft();
             server.stopServer();
             server = null;
         }
