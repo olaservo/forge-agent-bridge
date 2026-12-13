@@ -1,16 +1,18 @@
 # Hosts a two-player draft from a cube with no agent and no Forge window: MatchHost with --variant.
 #   .\scripts\two-player-draft.ps1 -Variant glimpse -Cube "Best of Innistrad"
 # Each player joins from a Forge client (Online Multiplayer, Join) at one of the addresses printed, readies,
-# drafts, builds a deck and readies again. With -Ai the second seat is Forge's AI. Ctrl+C stops the host.
+# drafts, builds a deck and readies again. From grid on, the drafts in the list below are made in a web browser,
+# at the address the host sends each player in the lobby's chat. Its port is the one after -Port, and Windows may
+# ask to let Java through the firewall. With -Ai the second seat is Forge's AI. Ctrl+C stops the host.
 param(
-    [Parameter(Mandatory)][ValidateSet("rochester", "glimpse", "double-rochester", "pancake")][string]$Variant,
+    [Parameter(Mandatory)][ValidateSet("rochester", "glimpse", "double-rochester", "pancake", "grid", "winston", "winchester", "solomon", "backdraft", "glide", "twisted", "shared-sealed")][string]$Variant,
     # The Name of a .draft file in Forge's res\draft
     [Parameter(Mandatory)][string]$Cube,
     [string]$ForgeHome = $env:FORGE_HOME,
     [string]$BridgeJar = $env:FORGE_BRIDGE_JAR,
     [int]$Port = 36743,
     [ValidateSet(1, 3, 5)][int]$Games = 1,
-    # Forge's AI takes the second seat
+    # Forge's AI takes the second seat. Not for the drafts made in a browser.
     [switch]$Ai
 )
 

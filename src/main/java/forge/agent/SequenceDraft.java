@@ -78,7 +78,7 @@ final class SequenceDraft extends BoosterDraft {
                     return v;
                 }
             }
-            throw new IllegalArgumentException("no two-player draft named '" + name + "'. There are: rochester, glimpse, double-rochester, pancake");
+            throw new IllegalArgumentException("no two-player draft named '" + name + "'. There are: rochester, glimpse, double-rochester, pancake, " + TableDraft.Format.options());
         }
 
         /** The name as an option takes it and the host's event line gives it, such as {@code double-rochester}. */
@@ -145,6 +145,15 @@ final class SequenceDraft extends BoosterDraft {
      * cards that can be dealt are shuffled and the variant's number dealt. A cube with fewer is refused.
      */
     static SequenceDraft fromCube(final Variant variant, final String cubeName) {
+        final Deal deal = deal(variant.title, variant.cards(), cubeName);
+        return new SequenceDraft(variant, deal.cards(), deal.cube());
+    }
+
+    /** A cube's cards that can be dealt, shuffled, and its name. */
+    record Deal(List<PaperCard> cards, String cube) { }
+
+    /** Shuffles what can be dealt of a cube, for a draft of that title that takes that many cards. */
+    static Deal deal(final String title, final int needed, final String cubeName) {
         final CustomLimited cube = cube(new File(ForgeConstants.DRAFT_DIR), cubeName);
         final List<PaperCard> all = cube.getCardPool().toFlatList();
         final List<PaperCard> cards = dealt(all);
@@ -156,17 +165,17 @@ final class SequenceDraft extends BoosterDraft {
             }
         }
         if (!out.isEmpty()) {
-            System.err.println("[match-host] left out of the " + variant.title + " draft: " + String.join("; ", out));
+            System.err.println("[match-host] left out of the " + title + " draft: " + String.join("; ", out));
         }
-        if (cards.size() < variant.cards()) {
-            throw new IllegalArgumentException("a " + variant.title + " draft takes " + variant.cards() + " cards and the cube "
+        if (cards.size() < needed) {
+            throw new IllegalArgumentException("a " + title + " draft takes " + needed + " cards and the cube "
                     + cube.getName() + " has " + cards.size() + " that can be dealt");
         }
         Collections.shuffle(cards, MyRandom.getRandom());
         // What BoosterDraft sets for a cube: the basic lands offered for the deck, and the AI's rankings.
         IBoosterDraft.LAND_SET_CODE[0] = cube.getLandSetCode() == null ? null : FModel.getMagicDb().getEditions().get(cube.getLandSetCode());
         IBoosterDraft.CUSTOM_RANKINGS_FILE[0] = cube.getCustomRankingsFileName();
-        return new SequenceDraft(variant, cards, cube.getName());
+        return new Deal(cards, cube.getName());
     }
 
     /**

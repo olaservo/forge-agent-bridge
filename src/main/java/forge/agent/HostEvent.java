@@ -32,6 +32,8 @@ final class HostEvent {
     final int grace;
     /** A two-player draft from one pack at a time, dealt from the cube that is the first answer. Null for a booster draft. */
     final SequenceDraft.Variant variant;
+    /** A two-player draft on a web page, dealt from the cube that is the first answer. Null for any other event. */
+    final TableDraft.Format table;
 
     HostEvent(final EventFormat format, final String pool, final List<String> answers, final String set,
             final int pod, final int timer, final int grace) {
@@ -40,7 +42,13 @@ final class HostEvent {
 
     HostEvent(final EventFormat format, final String pool, final List<String> answers, final String set,
             final int pod, final int timer, final int grace, final SequenceDraft.Variant variant) {
+        this(format, pool, answers, set, pod, timer, grace, variant, null);
+    }
+
+    HostEvent(final EventFormat format, final String pool, final List<String> answers, final String set,
+            final int pod, final int timer, final int grace, final SequenceDraft.Variant variant, final TableDraft.Format table) {
         this.variant = variant;
+        this.table = table;
         this.format = format;
         this.pool = checkedPool(pool, format);
         this.answers = List.copyOf(answers);
@@ -69,6 +77,7 @@ final class HostEvent {
         String set = null;
         String cube = null;
         SequenceDraft.Variant variant = null;
+        TableDraft.Format table = null;
         final List<String> answers = new ArrayList<>();
         int pod = 0;
         int timer = 0;
@@ -81,13 +90,16 @@ final class HostEvent {
                 }
                 format = "--draft".equals(args[i]) ? EventFormat.BOOSTER_DRAFT : EventFormat.SEALED;
             } else if ("--variant".equals(args[i]) && i + 1 == args.length) {
-                throw new IllegalArgumentException("--variant takes a name: rochester, glimpse, double-rochester or pancake");
+                throw new IllegalArgumentException("--variant takes a name: rochester, glimpse, double-rochester, pancake, " + TableDraft.Format.options());
             } else if (i + 1 < args.length) {
                 switch (args[i]) {
                     case "--pool" -> pool = args[++i];
                     case "--set" -> set = args[++i];
                     case "--cube" -> cube = args[++i];
-                    case "--variant" -> variant = SequenceDraft.Variant.named(args[++i]);
+                    case "--variant" -> {
+                        table = TableDraft.Format.named(args[++i]);
+                        variant = table == null ? SequenceDraft.Variant.named(args[i]) : null;
+                    }
                     case "--choose" -> answers.add(args[++i]);
                     case "--pod" -> pod = Integer.parseInt(args[++i]);
                     case "--timer" -> timer = Integer.parseInt(args[++i]);
@@ -139,6 +151,9 @@ final class HostEvent {
         if (timer < 0 || grace < 0) {
             throw new IllegalArgumentException("--timer and --grace take 0 or more seconds");
         }
+        if (table != null && timer > 0) {
+            throw new IllegalArgumentException("--variant " + table.title + " takes no --timer: its page has no clock");
+        }
         if (variant != null && timer > 0) {
             // Forge's pick message names a card and no place in the pack (DraftPickEvent), and Forge sends what follows
             // a pick outside its lock (BoosterDraftHost). The pack comes back to the seat, at once from an AI seat, so
@@ -146,16 +161,16 @@ final class HostEvent {
             throw new IllegalArgumentException("--variant takes no --timer: the same pack comes back to a seat, "
                     + "and a pick that reaches the host after its clock has picked is taken as the seat's next pick from it");
         }
-        if (variant != null) {
+        if (variant != null || table != null) {
             if (format != EventFormat.BOOSTER_DRAFT || cube == null || answers.size() > 1) {
                 throw new IllegalArgumentException("--variant goes with --draft and --cube <name>, and takes no --choose: the draft is dealt from the cube");
             }
             if (pod != 0 && pod != 2) {
-                throw new IllegalArgumentException("--variant " + variant.title + " is a draft for two seats, got --pod " + pod);
+                throw new IllegalArgumentException("--variant " + (table == null ? variant.title : table.title) + " is a draft for two seats, got --pod " + pod);
             }
             pod = 2;
         }
-        return new HostEvent(format, pool, answers, set, pod, timer, grace, variant);
+        return new HostEvent(format, pool, answers, set, pod, timer, grace, variant, table);
     }
 
     private static String checkedPool(final String name, final EventFormat format) {
@@ -172,10 +187,18 @@ final class HostEvent {
         return pool;
     }
 
+    /** Why this event cannot be hosted for that many seats with that many of them Forge's AI, or null. */
+    String seatsProblem(final int seats, final int ai) {
+        if (table != null && ai > 0) {
+            return "--variant " + table.title + " takes no --ai: Forge's AI cannot draft on its page";
+        }
+        return seatsProblem(seats);
+    }
+
     /** Why this event cannot be hosted for that many seats, or null. */
     String seatsProblem(final int seats) {
-        if (variant != null && seats > 2) {
-            return "--variant " + variant.title + " is a draft for two seats, got --seats " + seats;
+        if ((variant != null || table != null) && seats > 2) {
+            return "--variant " + (table == null ? variant.title : table.title) + " is a draft for two seats, got --seats " + seats;
         }
         if (pod != 0 && pod < seats) {
             return "--pod " + pod + " is smaller than the " + seats + " seats";
@@ -201,7 +224,7 @@ final class HostEvent {
      * Forge's block list, so this needs the card database. A set in no block is an IllegalArgumentException.
      */
     DialogScript script() {
-        if (variant != null) {
+        if (variant != null || table != null) {
             // SequenceDraft reads the cube itself, and Forge asks nothing.
             return new DialogScript(List.of(), null);
         }

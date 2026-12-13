@@ -101,6 +101,10 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
      */
     private String awayIfDrafting;
     private volatile int mySlot = -1;
+    /** The seat at the web page of a draft that is made on one, or null. */
+    private volatile TableSeat table;
+    /** Whether a table the host names is followed: from before the connection is made, since its line can come at once, until it ends. */
+    private volatile boolean followsTable;
 
     /** A chat line. {@code from} is the player who said it, or null for a line from the host itself. */
     record ChatLine(String from, String text) {
@@ -293,6 +297,7 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
         name = name0;
         closeReason = null;
         eventNotice = null;
+        leaveTable();
         synchronized (draftLock) {
             // A new client knows nothing of a draft this one was in. A seat it takes back can be sent a pack before
             // the lobby says which event it is, and the picks then listed would pass for picks of that draft. A
@@ -315,6 +320,7 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
         c.addLobbyListener(this);
         c.setDraftHandler(this);
         gui.setClientLobby(lobby);
+        followsTable = true;
         c.connect();
         client = c;
         connected = true;
@@ -349,10 +355,29 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
             c.close();
         }
         gui.leaveGame();
+        leaveTable();
         lobbyData = null;
         mySlot = -1;
         lobbyDeck = null;
         changed();
+    }
+
+    private void leaveTable() {
+        followsTable = false;
+        final TableSeat left = table;
+        table = null;
+        if (left != null) {
+            left.stop();
+        }
+    }
+
+    /** The seat at the table of a draft on a web page. Only a host that runs one gives it. */
+    TableSeat table() {
+        final TableSeat seat = table;
+        if (seat == null) {
+            throw new IllegalStateException("this lobby has no draft table");
+        }
+        return seat;
     }
 
     private FGameClient requireClient() {
@@ -417,6 +442,16 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
     @Override
     public void message(final String source, final String message, final ChatMessage.MessageType type) {
         chat.add(new ChatLine(source, message));
+        if (source == null && followsTable) {
+            final TableSeat held = table;
+            final TableSeat given = TableSeat.of(message, host, held, this::changed);
+            if (given != null && given != held) {
+                if (held != null) {
+                    held.stop();
+                }
+                table = given;
+            }
+        }
         // MatchHost's line to a player who joins a lobby with an event. From the host, so it names no player.
         if (source == null && message != null && message.startsWith(EVENT_NOTICE)) {
             synchronized (draftLock) {
@@ -532,7 +567,8 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
             // reads LOBBY_GATHER in a draft. There a seat with no pack yet is marked when the draft host says it is back.
             final GameLobbyData data = lobbyData;
             final NetworkEventView view = data == null ? null : data.getEventView();
-            final String booster = view != null && view.getFormat() == EventFormat.BOOSTER_DRAFT ? view.getEventId() : null;
+            // On a table the draft waits for the seat's own move, and nothing is picked for it.
+            final String booster = view != null && table == null && view.getFormat() == EventFormat.BOOSTER_DRAFT ? view.getEventId() : null;
             final String drafting = booster != null && view.getPhase() == EventPhase.DRAFTING ? booster : null;
             final String away;
             synchronized (draftLock) {
@@ -567,6 +603,7 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
         }
         connected = false;
         closeReason = reason;
+        leaveTable();
         lobbyData = null;
         mySlot = -1;
         lobbyDeck = null;
@@ -1460,6 +1497,10 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
         m.put("connection", conn);
         m.put("lobby", lobbySnapshot());
         m.put("draft", draftSnapshot(false));
+        final TableSeat seat = table;
+        if (seat != null) {
+            m.put("table", seat.summary());
+        }
         m.put("game", gameSnapshot(false));
         final List<ChatLine> lines = List.copyOf(chat);
         m.put("chat", Snapshots.tail(lines, 20));
