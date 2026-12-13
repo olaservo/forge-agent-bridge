@@ -5,8 +5,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 import forge.game.GameEntityView;
 import forge.game.GameView;
@@ -40,6 +42,8 @@ final class CopilotGui extends RemoteClientGuiGame {
     private volatile String prompt = "";
     private volatile String promptCard;
     private volatile boolean waiting;
+    /** True when the last prompt came from InputAttack.alphaStrike, for the Alpha Strike button. */
+    private volatile boolean strikeShown;
     private volatile Map<String, Object> buttons = buttons("OK", "Cancel", false, false);
     private volatile Map<String, Object> selection = Map.of();
     private volatile Map<String, Object> dialog;
@@ -116,22 +120,29 @@ final class CopilotGui extends RemoteClientGuiGame {
     }
 
     /**
-     * True while Forge's InputAttack starts, when it shows its prompt twice. The seat's client counts that once
-     * ({@link AgentGuiGame}), and so does the copilot. A click in the attack shows the prompt outside showMessage.
+     * True when Forge's InputAttack shows its prompt a second time for one thing the seat did. It does that when it
+     * starts, for the Alpha Strike button, and for a click on a planeswalker or battle to attack. The seat's client
+     * counts such a prompt once ({@link AgentGuiGame}), and so does the copilot.
      */
-    private static boolean attackStarts() {
-        return StackWalker.getInstance().walk(frames -> frames.anyMatch(
-                f -> f.getClassName().equals(InputAttack.class.getName()) && f.getMethodName().equals("showMessage")));
+    private boolean shownAgain(final String text, final String cardName) {
+        final Set<String> calls = StackWalker.getInstance().walk(frames -> frames
+                .filter(f -> f.getClassName().equals(InputAttack.class.getName())).map(StackWalker.StackFrame::getMethodName)
+                .collect(Collectors.toSet()));
+        // The button shows the prompt from alphaStrike and then from onCancel itself.
+        final boolean button = calls.contains("onCancel");
+        final boolean afterStrike = button && strikeShown && !calls.contains("alphaStrike");
+        strikeShown = button && calls.contains("alphaStrike");
+        // A click on a card switches the buttons off first, so only its second prompt finds OK enabled.
+        return (calls.contains("showMessage") || calls.contains("onCardSelected") || afterStrike) && !waiting
+                && Boolean.TRUE.equals(buttons.get("okEnabled")) && text.equals(prompt) && Objects.equals(cardName, promptCard);
     }
 
     @Override
     public void showPromptMessage(final PlayerView playerView, final String message, final CardView card) {
-        final boolean attackStarts = attackStarts();
         keep(() -> {
             final String text = message == null ? "" : message;
             final String name = CopilotView.name(card, viewer);
-            final boolean again = attackStarts && !waiting && Boolean.TRUE.equals(buttons.get("okEnabled")) && text.equals(prompt)
-                    && Objects.equals(name, promptCard);
+            final boolean again = shownAgain(text, name);
             prompt = text;
             promptCard = name;
             waiting = false;

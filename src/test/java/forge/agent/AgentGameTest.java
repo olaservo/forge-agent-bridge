@@ -301,7 +301,7 @@ public class AgentGameTest {
         }
         final JsonArray cards = g.getAsJsonObject("selection").getAsJsonArray("cards");
         final JsonObject first = cards.isEmpty() ? null : cards.get(0).getAsJsonObject();
-        return first != null && first.has("zone") && "Library".equals(first.get("zone").getAsString()) ? first.get("id").getAsInt() : null;
+        return first != null && "Library".equals(RiggedMatch.str(first.get("zone"))) ? first.get("id").getAsInt() : null;
     }
 
     private static JsonObject byId(final JsonArray cards, final int id) {

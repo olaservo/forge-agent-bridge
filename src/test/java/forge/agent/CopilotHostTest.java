@@ -13,7 +13,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -51,6 +53,8 @@ public class CopilotHostTest {
     /** The life of the other seat at which a seat stops attacking, so that the game outlasts the test. */
     private static final int SPARED_AT = 12;
     private static final String TOKEN = "test-token-7f3a";
+    /** The other seat gets this planeswalker in play, so that the watched seat can choose whom to attack. */
+    private static final String WALKER = "Garruk Wildspeaker";
     private static final String WATCHED_DECK = String.join("\n",
             "[metadata]",
             "Name=Copilot Host Watched",
@@ -64,7 +68,8 @@ public class CopilotHostTest {
             "Name=Copilot Host Opponent",
             "[Main]",
             "22 Forest",
-            "18 Grizzly Bears");
+            "17 Grizzly Bears",
+            "1 " + WALKER);
 
     private MatchHost host;
     private ServerGameLobby lobby;
@@ -117,6 +122,8 @@ public class CopilotHostTest {
         final String[] spells;
         final int[] costs;
         final boolean attacks;
+        /** What this seat does at its attack prompt, one at a time, before anything else. */
+        final Deque<String> attackClicks = new ArrayDeque<>();
         final Set<String> tried = new HashSet<>();
         final Set<String> castOnce = new LinkedHashSet<>();
         final Set<String> promptShapes = new LinkedHashSet<>();
@@ -197,7 +204,16 @@ public class CopilotHostTest {
                 // the other player is acting
             } else if ("Auto".equals(buttons.get("ok").getAsString())) {
                 act(okEnabled ? "ok" : "cancel", null);
-            } else if (attacks && RiggedMatch.player(g, false).get("life").getAsInt() > SPARED_AT && myTurn && "COMBAT_DECLARE_ATTACKERS".equals(phase) && okEnabled && tried.add(turn + "attack")) {
+            } else if (myTurn && "COMBAT_DECLARE_ATTACKERS".equals(phase) && okEnabled && !attackClicks.isEmpty()
+                    && (!WALKER.equals(attackClicks.peek()) || RiggedMatch.card(RiggedMatch.player(g, false), "battlefield", WALKER) != null)) {
+                final String click = attackClicks.remove();
+                if (WALKER.equals(click)) {
+                    act("selectCard", RiggedMatch.card(RiggedMatch.player(g, false), "battlefield", WALKER).get("id").getAsInt());
+                } else {
+                    act(click, null);
+                }
+            } else if (attacks && myTurn && "COMBAT_DECLARE_ATTACKERS".equals(phase) && okEnabled
+                    && RiggedMatch.player(g, false).get("life").getAsInt() > SPARED_AT && tried.add(turn + "attack")) {
                 act("alphaStrike", null);
             } else if (okEnabled && myMain && !settled) {
                 // OK here would pass priority and leave the main phase
@@ -363,6 +379,9 @@ public class CopilotHostTest {
 
         final Seat watched = new Seat(WATCHED, "Mountain", false, new String[] {"Goblin Piker", "Shock", "Magma Jet"}, new int[] {2, 1, 2});
         final Seat opponent = new Seat(OPPONENT, "Forest", true, new String[] {"Grizzly Bears"}, new int[] {2});
+        // The Alpha Strike button, the same button to call the attackers back, the action that is not a button, and the
+        // planeswalker. Forge shows the prompt twice for the first and the last.
+        watched.attackClicks.addAll(List.of("cancel", "cancel", "alphaStrike", "cancel", WALKER));
         watched.http.post("/sit", BridgeHttp.body("port", hostPort, "name", WATCHED, "dck", WATCHED_DECK));
         AgentGameTest.waitFor("the host says in chat that the seat has a copilot", 20_000, () -> chat(watched.http).contains(WATCHED + " has a copilot"));
         opponent.http.post("/sit", BridgeHttp.body("port", hostPort, "name", OPPONENT, "dck", OPPONENT_DECK));
@@ -377,6 +396,7 @@ public class CopilotHostTest {
         int bothHidden = 0;
         boolean scry = false;
         boolean attackCompared = false;
+        boolean walkerPut = false;
         String largest = "";
         String withDialog = null;
         final long deadline = System.currentTimeMillis() + 240_000;
@@ -392,7 +412,7 @@ public class CopilotHostTest {
             if (!hidden.isEmpty()) {
                 secrecy++;
                 hiddenChecked.addAll(hidden);
-                bothHidden += hidden.size() == 2 ? 1 : 0;
+                bothHidden += hidden.containsAll(List.of("Forest", "Grizzly Bears")) ? 1 : 0;
             }
 
             // prompt, buttons and hand against the seat's own client, at a prompt that is not moving
@@ -433,7 +453,7 @@ public class CopilotHostTest {
                     compared++;
                     comparedTurns.add(client.get("turn").getAsInt());
                     // Forge shows this prompt twice, and both count it once.
-                    attackCompared |= client.get("prompt").getAsString().startsWith("Select creatures to attack");
+                    attackCompared |= watched.attackClicks.isEmpty() && client.get("prompt").getAsString().startsWith("Select creatures to attack");
                     comparedPrompts.add(client.get("prompt").getAsString().replace('\n', '|').replaceAll("[0-9]+", "#") + " " + client.get("buttons"));
                 } else if (attempt == 3) {
                     throw new AssertionError("the copilot differs from the seat's client: " + difference);
@@ -442,7 +462,16 @@ public class CopilotHostTest {
                 }
             }
 
-            watched.step(watched.game());
+            final JsonObject g = watched.game();
+            if (!walkerPut && watched.atPriorityPrompt(g) && "MAIN1".equals(RiggedMatch.str(g.get("phase")))) {
+                walkerPut = true;
+                for (final Player p : lobby.getHostedMatch().getGame().getPlayers()) {
+                    if (OPPONENT.equals(p.getName())) {
+                        RiggedMatch.put(p, WALKER);
+                    }
+                }
+            }
+            watched.step(g);
             opponent.step(opponent.game());
             Thread.sleep(150);
         }
