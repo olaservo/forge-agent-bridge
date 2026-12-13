@@ -92,8 +92,9 @@ public final class MatchHost {
     private volatile boolean lastPickSent;
     private ServerGameLobby lobby;
     private volatile boolean stopped;
-    /** True once the event's pools are with the seats. From then on a match is between the seats still in the lobby. */
+    /** True once Forge has started the draft or opened the sealed pools. */
     private volatile boolean eventStarted;
+    /** True once the event's pools are with the seats. From then on a match is between the seats still in the lobby. */
     private volatile boolean eventOver;
     private DialogScript script;
     /** Watches one seat for an advising agent, or null. */

@@ -10,7 +10,7 @@ param(
     [string]$BridgeJar = $env:FORGE_BRIDGE_JAR,
     [int]$Port = 36743,
     [ValidateSet(1, 3, 5)][int]$Games = 1,
-    # Seconds per pick, 0 for no clock
+    # Forge's AI takes the second seat
     [switch]$Ai
 )
 
