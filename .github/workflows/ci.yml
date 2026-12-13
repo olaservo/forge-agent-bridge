@@ -21,6 +21,7 @@ jobs:
       fail-fast: false
       matrix:
         forge: [release, snapshot]
+        part: ${{ github.event_name == 'push' && fromJSON('[1]') || fromJSON('[1, 2, 3, 4]') }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v6
@@ -67,11 +68,19 @@ jobs:
           echo "FORGE_HOME=$(dirname "$jar")" >> "$GITHUB_ENV"
       - name: Build
         run: mvn -B package -Dforge.api="$FORGE_API" -Dforge.jar="$FORGE_JAR"
-      # Hosts a draft and matches in-process. About 18 minutes on a laptop, so not on every push.
+      # Hosts drafts and matches in-process, about 25 minutes in all, so each job takes every fourth test class. Not on
+      # every push.
       - name: Test
         if: github.event_name != 'push'
-        run: mvn -B test -DskipTests=false -Dforge.api="$FORGE_API" -Dforge.jar="$FORGE_JAR" -Dforge.home="$FORGE_HOME"
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          set -euo pipefail
+          tests=$(find src/test/java -name '*Test.java' -printf '%f\n' | sort | awk -v part="$PART" 'NR % 4 == part % 4 { sub(/\.java$/, ""); print }' | paste -sd, -)
+          echo "$tests"
+          mvn -B test -DskipTests=false -Dtest="$tests" -Dforge.api="$FORGE_API" -Dforge.jar="$FORGE_JAR" -Dforge.home="$FORGE_HOME"
       - uses: actions/upload-artifact@v7
+        if: matrix.part == 1
         with:
           name: forge-agent-bridge-forge-${{ steps.version.outputs.version }}
           path: target/forge-agent-bridge-*.jar
