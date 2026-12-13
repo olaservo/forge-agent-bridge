@@ -1,0 +1,91 @@
+name: Forge snapshot
+
+# Forge replaces its daily snapshot around 18:30 UTC, and its network code changes between them. This builds and
+# tests the bridge against each one and keeps the files of the last two weeks, which Forge does not.
+on:
+  schedule:
+    - cron: '30 19 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: forge-snapshot
+  cancel-in-progress: false
+
+env:
+  SNAPSHOT: https://github.com/Card-Forge/forge/releases/download/daily-snapshots
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    outputs:
+      version: ${{ steps.download.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: maven
+      - name: Download the snapshot
+        id: download
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(curl -fsSL "$SNAPSHOT/version.txt" | tr -d '\r\n')
+          [[ "$version" =~ ^[0-9.]+-SNAPSHOT-[0-9.]+$ ]]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          mkdir "$RUNNER_TEMP/kept" "$RUNNER_TEMP/forge"
+          gh api repos/Card-Forge/forge/releases/tags/daily-snapshots --jq '.assets[] | "\(.digest)  \(.name)" | ltrimstr("sha256:")' > "$RUNNER_TEMP/digests"
+          cd "$RUNNER_TEMP/kept"
+          for name in "forge-installer-$version.tar.bz2" "forge-android-$version-signed-aligned.apk"; do
+            curl -fsSL -o "$name" "$SNAPSHOT/$name"
+            grep -F "  $name" "$RUNNER_TEMP/digests" | sha256sum -c -
+          done
+          tar -xjf "forge-installer-$version.tar.bz2" -C "$RUNNER_TEMP/forge"
+          jar=$(find "$RUNNER_TEMP/forge" -name 'forge-gui-desktop-*-jar-with-dependencies.jar')
+          test -f "$jar"
+          echo "FORGE_JAR=$jar" >> "$GITHUB_ENV"
+          echo "FORGE_HOME=$(dirname "$jar")" >> "$GITHUB_ENV"
+      - name: Build
+        run: |
+          api=$(ls -d src/forge-* | sed 's#src/forge-##' | sort -V | tail -1)
+          echo "FORGE_API=$api" >> "$GITHUB_ENV"
+          mvn -B package -Dforge.api="$api" -Dforge.jar="$FORGE_JAR"
+          cp target/forge-agent-bridge-*.jar "$RUNNER_TEMP/kept/"
+      - name: Test
+        run: mvn -B test -DskipTests=false -Dforge.api="$FORGE_API" -Dforge.jar="$FORGE_JAR" -Dforge.home="$FORGE_HOME"
+      - name: Keep the snapshot and the bridge built for it
+        uses: actions/upload-artifact@v7
+        with:
+          name: forge-${{ steps.download.outputs.version }}
+          path: ${{ runner.temp }}/kept/
+          compression-level: 0
+          retention-days: 14
+
+  notify:
+    name: Comment when something changed
+    needs: test
+    # REVIEW_ISSUE is a repository variable: the issue that collects the comments.
+    if: always() && github.ref == 'refs/heads/main' && vars.REVIEW_ISSUE != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Compare with the last comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULT: ${{ needs.test.result }}
+          VERSION: ${{ needs.test.outputs.version }}
+          REVIEW_ISSUE: ${{ vars.REVIEW_ISSUE }}
+        run: bash .github/forge-snapshot/notify.sh
