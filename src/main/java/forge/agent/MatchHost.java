@@ -435,7 +435,7 @@ public final class MatchHost {
     private void openTable() {
         final SequenceDraft.Deal deal = SequenceDraft.deal(event.table.title, event.table.cards, event.answers.get(0));
         try {
-            table = DraftTable.open(event.table, event.table.deal(deal.cards()), deal.cube(), port + 1);
+            table = DraftTable.open(event.table, event.table.deal(deal.cards()), deal.cube(), event.rulesLine(), port + 1);
         } catch (final IOException e) {
             throw new IllegalArgumentException("the draft's page could not be served: " + e.getMessage(), e);
         }
@@ -507,14 +507,14 @@ public final class MatchHost {
         final String start = eventStarted ? " It is under way."
                 : " It starts when " + (seats - ai) + " player" + (seats - ai == 1 ? " has" : "s have") + " joined and readied. No deck is needed to ready.";
         if (event.table != null) {
-            return AgentSession.EVENT_NOTICE + "a two-player draft on a web page, from the cube " + event.answers.get(0) + ". " + event.table.rules() + start;
+            return AgentSession.EVENT_NOTICE + "a two-player draft on a web page, from the cube " + event.answers.get(0) + ". " + event.rulesLine() + start;
         }
         if (e.getDraft() == null) {
             return "This lobby hosts a sealed event, " + e.getProductDescription() + "." + start;
         }
         final String clock = e.getPickTimerSeconds() > 0 ? " Each pick has " + e.getPickTimerSeconds() + " seconds." : " Picks have no clock.";
         if (e.getDraft() instanceof SequenceDraft sequence) {
-            return "This lobby hosts a two-player draft from the cube " + sequence.cube() + ". " + sequence.variant().rules() + clock + start;
+            return "This lobby hosts a two-player draft from the cube " + sequence.cube() + ". " + event.rulesLine() + clock + start;
         }
         final int pod = e.getDraft().getPodSize();
         final int drafters = pod - seats;

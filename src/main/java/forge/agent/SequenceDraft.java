@@ -45,29 +45,21 @@ final class SequenceDraft extends BoosterDraft {
      * it picks it and it is not in its pool. Cards left when the steps run out are drafted by nobody.
      */
     enum Variant {
-        ROCHESTER("Rochester", 15, 6, "ABABABABABABABA",
-                "The two seats take turns picking one card from the pack until it is empty. "
-                        + "A seat sees the pack only on its turn, so the other seat's picks are not shown."),
-        GLIMPSE("Glimpse", 4, 22, "ABBA",
-                "The first seat picks one card, the other seat picks two, and the first seat gets the last card."),
-        DOUBLE_ROCHESTER("Double Rochester", 7, 12, "ABBAAAA",
-                "The first seat picks one card, the other seat picks two, and the first seat takes the last four."),
-        PANCAKE("Pancake", 11, 18, "ABBbbAA",
-                "The first seat picks one card. The other seat picks two cards, then picks two more that are burned: "
-                        + "they go to nobody. The first seat picks two more, and the last four cards go to nobody.");
+        ROCHESTER("Rochester", 15, 6, "ABABABABABABABA"),
+        GLIMPSE("Glimpse", 4, 22, "ABBA"),
+        DOUBLE_ROCHESTER("Double Rochester", 7, 12, "ABBAAAA"),
+        PANCAKE("Pancake", 11, 18, "ABBbbAA");
 
         final String title;
         final int packSize;
         final int packs;
         private final String steps;
-        private final String rules;
 
-        Variant(final String title, final int packSize, final int packs, final String steps, final String rules) {
+        Variant(final String title, final int packSize, final int packs, final String steps) {
             this.title = title;
             this.packSize = packSize;
             this.packs = packs;
             this.steps = steps;
-            this.rules = rules;
         }
 
         /** The variant of that name, with any case and with spaces, hyphens or underscores between the words. */
@@ -103,12 +95,6 @@ final class SequenceDraft extends BoosterDraft {
 
         boolean burns(final int step) {
             return Character.isLowerCase(steps.charAt(step));
-        }
-
-        /** The rules in words, for the host to say in chat. */
-        String rules() {
-            return title + " draft, " + packs + " packs of " + packSize + " cards, one pack at a time. " + rules
-                    + " The seat that goes first changes with each pack.";
         }
     }
 

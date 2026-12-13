@@ -395,7 +395,7 @@ public class AgentHostedEventTest {
         ((Channel) channel.get(client)).close();
         AgentGameTest.waitFor("the drafter who comes back is told the draft is under way", 60_000, () -> notice(seat).endsWith("It is under way."));
         assertTrue(FServerManager.getInstance().getClientBySlotIndex(0) == client, "Forge kept the drafter's client");
-        assertTrue(notice(seat).contains("Pancake draft, 18 packs of 11 cards") && notice(seat).contains("burned"), notice(seat));
+        assertTrue(notice(seat).contains("Pancake draft, 18 packs of 11 cards") && notice(seat).contains("/pancake.md"), notice(seat));
         AgentGameTest.waitFor("the seat's client is connected again", 60_000,
                 () -> "CONNECTED".equals(seat.get("/status").getAsJsonObject("connection").get("reconnectState").getAsString()));
         // The host sends the pack again, which can be the seat's first of the draft. The seat was away all the same.

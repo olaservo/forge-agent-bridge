@@ -377,7 +377,7 @@ public class AgentDraftTableTest {
 
     @Test(timeOut = 60_000)
     public void theTableTakesMovesFromTheSeatWhoseTurnItIs() throws Exception {
-        table = DraftTable.open(TableDraft.Format.GRID, new GridDraft(cards(18)), CUBE, 0);
+        table = DraftTable.open(TableDraft.Format.GRID, new GridDraft(cards(18)), CUBE, "Grid draft. Rules.", 0);
         final Page left = page(table.linkFor(0, null));
         final Page first = page(table.linkFor(0, null));
         final Page second = page(table.linkFor(1, null));
@@ -415,12 +415,12 @@ public class AgentDraftTableTest {
 
     @Test(timeOut = 30_000)
     public void thePageIsServedWithoutACode() throws Exception {
-        table = DraftTable.open(TableDraft.Format.GRID, new GridDraft(cards(9)), CUBE, 0);
+        table = DraftTable.open(TableDraft.Format.GRID, new GridDraft(cards(9)), CUBE, "Grid draft. Rules.", 0);
         final HttpResponse<String> page = http.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + table.port() + "/")).build(), HttpResponse.BodyHandlers.ofString());
         assertEquals(page.statusCode(), 200);
         assertTrue(page.body().contains("<title>Draft table</title>"));
         assertTrue(page.headers().firstValue("Content-Security-Policy").orElse("").contains("default-src 'none'"));
-        final DraftTable other = DraftTable.open(TableDraft.Format.GRID, new GridDraft(cards(9)), CUBE, table.port());
+        final DraftTable other = DraftTable.open(TableDraft.Format.GRID, new GridDraft(cards(9)), CUBE, "Grid draft. Rules.", table.port());
         assertNotEquals(other.port(), table.port(), "a port in use is replaced by a free one");
         other.stop();
     }
@@ -569,6 +569,10 @@ public class AgentDraftTableTest {
     public void theOptionsForADraftOnAPage() {
         assertEquals(HostEvent.fromArgs(new String[] {"--draft", "--cube", CUBE, "--variant", "shared-sealed"}).table, TableDraft.Format.SHARED_SEALED);
         assertTrue(expectThrows(IllegalArgumentException.class, () -> HostEvent.fromArgs(new String[] {"--draft", "--cube", CUBE, "--variant", "nothing"})).getMessage().contains("winston"));
+        final String[] winston = {"--draft", "--cube", CUBE, "--variant", "winston"};
+        assertTrue(HostEvent.fromArgs(winston).rulesLine().matches("Winston draft, 90 cards\\. Its rules are at https://\\S+/winston\\.md"));
+        assertEquals(HostEvent.fromArgs(new String[] {"--draft", "--cube", CUBE, "--variant", "winston", "--rules", " Take a pile\nor pass. "}).rulesLine(), "Winston draft. Take a pile or pass.");
+        assertThrows(IllegalArgumentException.class, () -> HostEvent.fromArgs(new String[] {"--draft", "--cube", CUBE, "--rules", "Take a pile."}));
         final HostEvent grid = HostEvent.fromArgs(new String[] {"--draft", "--cube", CUBE, "--variant", "Grid"});
         assertEquals(grid.table, TableDraft.Format.GRID);
         assertNull(grid.variant);
@@ -606,7 +610,7 @@ public class AgentDraftTableTest {
 
     private void host(final TableDraft.Format format, final int grace) throws Exception {
         final int port = RiggedMatch.freePort();
-        host = new MatchHost(port, 2, false, 1, 0, List.of(), new HostEvent(EventFormat.BOOSTER_DRAFT, "cube", List.of(CUBE), null, 2, 0, grace, null, format));
+        host = new MatchHost(port, 2, false, 1, 0, List.of(), new HostEvent(EventFormat.BOOSTER_DRAFT, "cube", List.of(CUBE), null, 2, 0, grace, null, format, null));
         lobby = host.open();
         hostPort = port;
         loop = new Thread(() -> {

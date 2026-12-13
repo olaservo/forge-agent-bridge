@@ -34,6 +34,11 @@ final class HostEvent {
     final SequenceDraft.Variant variant;
     /** A two-player draft on a web page, dealt from the cube that is the first answer. Null for any other event. */
     final TableDraft.Format table;
+    /** The rules of a two-player draft in words, as {@code --rules} gave them, or null. */
+    private final String rules;
+
+    /** Where the rules of each two-player draft are written down, one file for each. forge-mcp-server's forge_host gives them with {@code --rules}. */
+    private static final String RULES_AT = "https://github.com/olaservo/forge-mcp-server/blob/main/skills/forge-drafter/drafts/";
 
     HostEvent(final EventFormat format, final String pool, final List<String> answers, final String set,
             final int pod, final int timer, final int grace) {
@@ -42,11 +47,12 @@ final class HostEvent {
 
     HostEvent(final EventFormat format, final String pool, final List<String> answers, final String set,
             final int pod, final int timer, final int grace, final SequenceDraft.Variant variant) {
-        this(format, pool, answers, set, pod, timer, grace, variant, null);
+        this(format, pool, answers, set, pod, timer, grace, variant, null, null);
     }
 
     HostEvent(final EventFormat format, final String pool, final List<String> answers, final String set,
-            final int pod, final int timer, final int grace, final SequenceDraft.Variant variant, final TableDraft.Format table) {
+            final int pod, final int timer, final int grace, final SequenceDraft.Variant variant, final TableDraft.Format table, final String rules) {
+        this.rules = rules;
         this.variant = variant;
         this.table = table;
         this.format = format;
@@ -56,6 +62,17 @@ final class HostEvent {
         this.pod = pod;
         this.timer = timer;
         this.grace = grace;
+    }
+
+    /** The name and the rules of a two-player draft, for chat and the draft's page. Without {@code --rules}, what it deals and where its rules are. */
+    String rulesLine() {
+        final String title = table == null ? variant.title : table.title;
+        final String name = title.endsWith("draft") ? title : title + " draft";
+        if (rules != null) {
+            return name + ". " + rules;
+        }
+        return name + ", " + (table == null ? variant.packs + " packs of " + variant.packSize + " cards, one pack at a time" : table.cards + " cards")
+                + ". Its rules are at " + RULES_AT + (table == null ? variant.option() : table.option()) + ".md";
     }
 
     boolean isDraft() {
@@ -78,6 +95,7 @@ final class HostEvent {
         String cube = null;
         SequenceDraft.Variant variant = null;
         TableDraft.Format table = null;
+        String rules = null;
         final List<String> answers = new ArrayList<>();
         int pod = 0;
         int timer = 0;
@@ -100,6 +118,7 @@ final class HostEvent {
                         table = TableDraft.Format.named(args[++i]);
                         variant = table == null ? SequenceDraft.Variant.named(args[i]) : null;
                     }
+                    case "--rules" -> rules = args[++i].strip().replaceAll("\\s+", " ");
                     case "--choose" -> answers.add(args[++i]);
                     case "--pod" -> pod = Integer.parseInt(args[++i]);
                     case "--timer" -> timer = Integer.parseInt(args[++i]);
@@ -113,7 +132,7 @@ final class HostEvent {
         }
         if (format == null) {
             if (eventOption) {
-                throw new IllegalArgumentException("--pool, --set, --cube, --variant, --choose, --pod, --timer and --grace go with --draft or --sealed");
+                throw new IllegalArgumentException("--pool, --set, --cube, --variant, --rules, --choose, --pod, --timer and --grace go with --draft or --sealed");
             }
             return null;
         }
@@ -161,6 +180,9 @@ final class HostEvent {
             throw new IllegalArgumentException("--variant takes no --timer: the same pack comes back to a seat, "
                     + "and a pick that reaches the host after its clock has picked is taken as the seat's next pick from it");
         }
+        if (rules != null && (rules.isEmpty() || (variant == null && table == null))) {
+            throw new IllegalArgumentException("--rules goes with --variant and takes the rules of that draft in words");
+        }
         if (variant != null || table != null) {
             if (format != EventFormat.BOOSTER_DRAFT || cube == null || answers.size() > 1) {
                 throw new IllegalArgumentException("--variant goes with --draft and --cube <name>, and takes no --choose: the draft is dealt from the cube");
@@ -170,7 +192,7 @@ final class HostEvent {
             }
             pod = 2;
         }
-        return new HostEvent(format, pool, answers, set, pod, timer, grace, variant, table);
+        return new HostEvent(format, pool, answers, set, pod, timer, grace, variant, table, rules);
     }
 
     private static String checkedPool(final String name, final EventFormat format) {

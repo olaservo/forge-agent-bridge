@@ -20,45 +20,26 @@ import forge.item.PaperCard;
  */
 abstract class TableDraft {
 
-    /** The formats, with the number of cards each deals from a cube and the rules the host says in chat. */
+    /** The formats, with the number of cards each deals from a cube. Their rules in words are not here: see {@link HostEvent#rulesLine}. */
     enum Format {
-        GRID("Grid", 162, GridDraft::new,
-                "18 grids of nine cards, one at a time, face up. One seat takes a row or a column, the other takes a row or a column of what is left, "
-                        + "and the rest goes to nobody. The seat that goes first changes with each grid."),
-        WINSTON("Winston", 90, cards -> new PileDraft(cards, false),
-                "90 cards: a face-down stock and three face-down piles of one card. On your turn look at the first pile and take it or pass. "
-                        + "A pile you pass gets a card from the stock, and you look at the next. A pile that is taken is replaced by one card. "
-                        + "Pass all three and you get the top card of the stock unseen."),
-        WINCHESTER("Winchester", 90, cards -> new PileDraft(cards, true),
-                "90 cards: a face-down stock and three face-up piles of one card. On your turn take the first pile or pass. "
-                        + "A pile you pass gets a card from the stock, and you go on to the next. A pile that is taken is replaced by one card. "
-                        + "Pass all three and you get the top card of the stock unseen."),
-        SOLOMON("Solomon", 96, SplitDraft::new,
-                "12 rounds of eight cards, face up. One seat splits the eight into two piles of any size, the other takes the pile it wants, "
-                        + "and the first gets the other pile. The seat that splits changes with each round."),
-        BACKDRAFT("Backdraft", 90, BackDraft::new,
-                "Each seat gets 45 cards and builds three packs of 15 from them for the other seat to pick first from, so build them weak. "
-                        + "The six packs are then drafted face up, one at a time: the seat that did not build the pack picks one card, then each seat picks two in turn."),
-        GLIDE("Glide", 90, GlideDraft::new,
-                "45 rounds with three cards face up. Both seats choose one at the same time, unseen by the other. "
-                        + "When both choose the same card, the seat with priority gets it, the other takes one of the cards left, and priority passes to that other seat. Cards taken are replaced."),
-        TWISTED("Twisted", 120, StackDraft::new,
-                "A stack of 120 cards. On your turn you see the top card and take it, or skip it once a turn, which puts it on the face-up discard, and take the next one. "
-                        + "Once a turn, before you take, you may buy a card from the discard for three cards of your pool, which go to the discard."),
-        SHARED_SEALED("Shared Sealed", 180, SharedDraft::new,
-                "One face-up pool of 180 cards. The first seat takes one card, then each seat takes two in turn, until each has 45. The rest goes to nobody.");
+        GRID("Grid", 162, GridDraft::new),
+        WINSTON("Winston", 90, cards -> new PileDraft(cards, false)),
+        WINCHESTER("Winchester", 90, cards -> new PileDraft(cards, true)),
+        SOLOMON("Solomon", 96, SplitDraft::new),
+        BACKDRAFT("Backdraft", 90, BackDraft::new),
+        GLIDE("Glide", 90, GlideDraft::new),
+        TWISTED("Twisted", 120, StackDraft::new),
+        SHARED_SEALED("Shared Sealed", 180, SharedDraft::new);
 
         final String title;
         /** How many cards a full draft takes. */
         final int cards;
         private final Function<List<PaperCard>, TableDraft> maker;
-        private final String rules;
 
-        Format(final String title, final int cards, final Function<List<PaperCard>, TableDraft> maker, final String rules) {
+        Format(final String title, final int cards, final Function<List<PaperCard>, TableDraft> maker) {
             this.title = title;
             this.cards = cards;
             this.maker = maker;
-            this.rules = rules;
         }
 
         /** The format of that name, with any case and with spaces, hyphens or underscores between the words, or null. */
@@ -80,10 +61,6 @@ abstract class TableDraft {
         /** The name as {@code --variant} takes it. */
         String option() {
             return name().toLowerCase(Locale.ROOT).replace('_', '-');
-        }
-
-        String rules() {
-            return title + (title.endsWith("draft") ? ". " : " draft. ") + rules;
         }
 
         /** @param cards the cards in the order they are dealt, so already shuffled: {@link #cards} of them */

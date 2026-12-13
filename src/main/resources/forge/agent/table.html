@@ -408,7 +408,14 @@ function showMessage(text, askCode) {
 }
 
 function draw() {
-  $("rules").textContent = state.rules;
+  const link = /^(.*)(https:\/\/\S+)$/.exec(state.rules);
+  $("rules").textContent = link ? link[1] : state.rules;
+  if (link) {
+    const a = make("a", link[2]);
+    a.href = link[2];
+    a.target = "_blank";
+    $("rules").append(a);
+  }
   $("title").textContent = state.format + (/draft$/i.test(state.format) ? ", " : " draft, ") + state.cube;
   hidePreview();
   if (!state.started) {

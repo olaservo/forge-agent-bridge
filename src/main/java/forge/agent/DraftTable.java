@@ -57,13 +57,15 @@ final class DraftTable {
             .create();
     /** Each slot's code. Guarded by this, as are the fields below and the draft. */
     private final Map<Integer, String> codes = new HashMap<>();
+    private final String rules;
     /** The seat each slot drafts in and the two names by seat, once the draft has started. */
     private Map<Integer, Integer> seats;
     private List<String> names;
     private long revision = 1;
     private boolean stopped;
 
-    private DraftTable(final TableDraft.Format format, final TableDraft draft, final String cube, final HttpServer http, final byte[] page) {
+    private DraftTable(final TableDraft.Format format, final TableDraft draft, final String cube, final String rules, final HttpServer http, final byte[] page) {
+        this.rules = rules;
         this.format = format;
         this.draft = draft;
         this.cube = cube;
@@ -72,7 +74,7 @@ final class DraftTable {
     }
 
     /** Serves the page on the port, or on a free one when the port is taken. Nobody can draft before {@link #start}. */
-    static DraftTable open(final TableDraft.Format format, final TableDraft draft, final String cube, final int port) throws IOException {
+    static DraftTable open(final TableDraft.Format format, final TableDraft draft, final String cube, final String rules, final int port) throws IOException {
         final byte[] page;
         try (InputStream in = DraftTable.class.getResourceAsStream(PAGE)) {
             if (in == null) {
@@ -86,7 +88,7 @@ final class DraftTable {
         } catch (final BindException e) {
             http = HttpServer.create(new InetSocketAddress(0), 0);
         }
-        final DraftTable table = new DraftTable(format, draft, cube, http, page);
+        final DraftTable table = new DraftTable(format, draft, cube, rules, http, page);
         http.setExecutor(Executors.newCachedThreadPool(r -> {
             final Thread t = new Thread(r, "DraftTable-HTTP");
             t.setDaemon(true);
@@ -224,7 +226,7 @@ final class DraftTable {
         m.put("format", format.title);
         m.put("variant", format.option());
         m.put("cube", cube);
-        m.put("rules", format.rules());
+        m.put("rules", rules);
         final Integer seat = seats == null ? null : seats.get(slot);
         m.put("started", seat != null);
         if (seat != null) {
