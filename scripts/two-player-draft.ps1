@@ -21,7 +21,7 @@ if ($forgeJar.Count -gt 1) { throw "More than one Forge jar in ${ForgeHome}: $($
 $forgeJar = $forgeJar[0]
 if (-not $BridgeJar) {
     $built = @(Get-ChildItem -Path (Join-Path $PSScriptRoot "..\target") -Filter "forge-agent-bridge-*.jar" -ErrorAction SilentlyContinue)
-    if ($built.Count -eq 0) { throw "Set -BridgeJar or FORGE_BRIDGE_JAR to a forge-agent-bridge jar, or build one here with mvn package." }
+    if ($built.Count -eq 0) { throw "Set -BridgeJar or FORGE_BRIDGE_JAR to a forge-agent-bridge jar, or build one in the bridge's folder with: mvn -B package `"-Dforge.jar=$($forgeJar.FullName)`"" }
     if ($built.Count -gt 1) { throw "More than one bridge jar in target: $($built.Name -join ', '). Name one with -BridgeJar." }
     $BridgeJar = $built[0].FullName
 }
