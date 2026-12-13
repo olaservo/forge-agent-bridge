@@ -465,7 +465,7 @@ public final class MatchHost {
         }
         final int pod = event.pod != 0 ? event.pod : Math.max(draft.getPodSize(), seats);
         draft.setPodSize(pod);
-        draft.setDoublePick(NetworkEvent.defaultPicksFor(draft, pod));
+        draft.setDoublePick(ForgeDraft.defaultPicks(draft, pod));
         return draft;
     }
 

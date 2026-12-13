@@ -19,7 +19,6 @@ import forge.game.spellability.SpellAbilityView;
 import forge.gamemodes.match.Selection;
 import forge.gamemodes.match.input.InputAttack;
 import forge.gamemodes.net.server.RemoteClient;
-import forge.gamemodes.net.server.RemoteClientGuiGame;
 import forge.gui.interfaces.IGuiGame;
 import forge.localinstance.skin.FSkinProp;
 import forge.trackable.TrackableCollection;
@@ -34,7 +33,7 @@ import forge.util.ITriggerEvent;
  * <p>The host calls it from its game thread, its GUI thread and pool threads, and an HTTP thread reads it.
  * Each kept value is an immutable copy in a volatile field, filtered for the seat when the call arrives.
  */
-final class CopilotGui extends RemoteClientGuiGame {
+final class CopilotGui extends HostGuiGame {
 
     private final AtomicLong revision = new AtomicLong();
     private final AtomicLong promptCount = new AtomicLong();
@@ -279,8 +278,8 @@ final class CopilotGui extends RemoteClientGuiGame {
     }
 
     @Override
-    public List<CardView> manipulateCardList(final String title, final Iterable<CardView> cards, final Iterable<CardView> manipulable, final boolean toTop, final boolean toBottom, final boolean toAnywhere) {
+    List<CardView> arrange(final String title, final Iterable<CardView> manipulable, final Supplier<List<CardView>> call) {
         // "cards" is the whole zone in order and so is the answer. The seat is shown the manipulable ones.
-        return ask("manipulateCardList", title, manipulable, 0, -1, false, () -> super.manipulateCardList(title, cards, manipulable, toTop, toBottom, toAnywhere));
+        return ask("manipulateCardList", title, manipulable, 0, -1, false, call);
     }
 }

@@ -36,7 +36,6 @@ import forge.game.player.IHasIcon;
 import forge.game.player.PlayerView;
 import forge.game.spellability.SpellAbilityView;
 import forge.gamemodes.match.Selection;
-import forge.gamemodes.net.NetworkGuiGame;
 import forge.gamemodes.net.client.FGameClient;
 import forge.gui.FThreads;
 import forge.interfaces.IGameController;
@@ -50,7 +49,7 @@ import forge.util.ITriggerEvent;
  * Headless client GUI. Display calls are recorded for the bridge to report; blocking prompts become
  * {@link PendingDecision}s that park the worker thread until the bridge answers.
  */
-final class AgentGuiGame extends NetworkGuiGame {
+final class AgentGuiGame extends SeatGuiGame {
 
     private final Runnable onChange;
     private final Consumer<FGameClient.ReconnectState> onReconnectState;
@@ -356,18 +355,18 @@ final class AgentGuiGame extends NetworkGuiGame {
     }
 
     @Override
-    public List<CardView> manipulateCardList(final String title, final Iterable<CardView> cards, final Iterable<CardView> manipulable,
-            final boolean toTop, final boolean toBottom, final boolean toAnywhere) {
-        // A desktop host sends scry here: cards is the whole library, manipulable the cards looked at.
-        // The answer is the library in its new order.
+    List<CardView> arrange(final String title, final Iterable<CardView> cards, final Iterable<CardView> manipulable,
+            final boolean toTop, final boolean toSecondPile, final String secondPile) {
+        // A desktop host sends scry here, and since Forge 2.0.17 surveil: cards is the whole library, manipulable the
+        // cards looked at. The answer is the cards kept on top, the rest of the library, then the second pile.
         final List<CardView> all = Lists.newArrayList(cards);
         final List<CardView> looked = Lists.newArrayList(manipulable);
         if (looked.isEmpty()) {
             return all;
         }
         final int n = looked.size();
-        final List<CardView> top = pick("order", title + " / Choose the cards to keep on top, the first one topmost. The rest go to the bottom.",
-                looked, toBottom ? 0 : n, toTop ? n : 0, null);
+        final List<CardView> top = pick("order", title + " / Choose the cards to keep on top, the first one topmost. The rest go to the " + secondPile + ".",
+                looked, toSecondPile ? 0 : n, toTop ? n : 0, null);
         final List<CardView> out = new ArrayList<>(top);
         for (final CardView c : all) {
             if (!looked.contains(c)) {
