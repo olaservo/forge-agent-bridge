@@ -228,9 +228,13 @@ public class AgentHostedEventTest {
         final NetworkEvent event = lobby.getCurrentEvent();
         final Deck pool = new Deck(event.getDraft().getAllPlayers().get(lobby.findSeatForLobbySlot(0)).getDeck(), NetworkEvent.poolNameFor(event));
         NetworkEvent.setEventTags(pool, event);
-        host.undelivered.put(0, pool);
-        AgentGameTest.waitFor("the host sends the pool a drafter missed", 10_000, () -> chat(seat).contains("DraftBot is back and has the pool from the draft."));
+        host.undelivered.put(0, new MatchHost.Missed(pool, "DraftBot"));
+        AgentGameTest.waitFor("the host sends the pool a drafter missed", 10_000, () -> chat(seat).contains("DraftBot is back and was sent the pool from the draft."));
         assertTrue(host.undelivered.isEmpty());
+        // A pool kept for a slot that another player holds by now is dropped.
+        host.undelivered.put(0, new MatchHost.Missed(pool, "Someone Else"));
+        AgentGameTest.waitFor("a pool for a player who is no longer in the slot is dropped", 10_000, () -> host.undelivered.isEmpty());
+        assertFalse(chat(seat).contains("Someone Else is back"));
 
         seat.post("/lobby/deck", BridgeHttp.body("dck", OTHER_DECK));
         seat.post("/lobby/ready", BridgeHttp.body("ready", true));
