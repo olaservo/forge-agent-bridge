@@ -91,6 +91,8 @@ public final class MatchHost {
 
     /** The pools of drafters who were not connected when Forge sent them, by slot. Forge hands those to the host. */
     final Map<Integer, Missed> undelivered = new ConcurrentHashMap<>();
+    /** Slots seen open since the draft began. The drafter who held one is gone, whoever sits in it later. */
+    private final Set<Integer> opened = ConcurrentHashMap.newKeySet();
     /** Set when Forge sends out what the last pick of the draft queued, which ends with the pools. */
     private volatile boolean lastPickSent;
     private ServerGameLobby lobby;
@@ -291,6 +293,7 @@ public final class MatchHost {
                         slot.setDeckName(null);
                     }
                     if (slot.getType() == LobbySlotType.OPEN) {
+                        opened.add(i);
                         // Nor does the next player get the pool of a drafter who did not come back.
                         synchronized (undelivered) {
                             undelivered.remove(i);
@@ -697,6 +700,7 @@ public final class MatchHost {
                     poolWentToNobody(pool);
                 }
             });
+            opened.clear();
             if (lobby.startDraftEvent() == null) {
                 throw new IllegalStateException("Forge did not start the draft. " + script.problem());
             }
@@ -713,9 +717,10 @@ public final class MatchHost {
                 tellJoiners();
                 // A player who leaves while Forge starts the draft, before it is in the phase DRAFTING, has
                 // the slot opened and the draft is not told (FServerManager.channelInactive). The draft would
-                // wait for that seat's pick. Telling it again of a seat it knows is gone does nothing.
+                // wait for that seat's pick, also when another player has taken the slot since, who was not
+                // sent the pack. Telling it again of a seat it knows is gone does nothing.
                 for (final EventParticipant p : e.getParticipants()) {
-                    if (p.isHuman() && p.getLobbySlotIndex() >= 0 && lobby.getSlot(p.getLobbySlotIndex()).getType() == LobbySlotType.OPEN) {
+                    if (p.isHuman() && opened.contains(p.getLobbySlotIndex())) {
                         lobby.getDraftHost().onSeatDisconnected(p.getSeatIndex());
                     }
                 }
