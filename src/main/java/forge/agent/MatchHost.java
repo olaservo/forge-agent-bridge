@@ -1017,16 +1017,18 @@ public final class MatchHost {
                 // looks at it, and Forge keeps the client of a drafter who comes back and gives it the new channel.
                 // A slot reads REMOTE a moment before Forge maps its client to it, and until then a message
                 // for the slot reaches nobody.
-                if (eventStarted && !eventOver) {
-                    // Forge gives a drafter's seat to a new client under its name and sends it the pack, but not
-                    // the lobby, without which the client does not know it is seated.
-                    sendLobby();
-                }
                 if (event != null && !eventOver) {
                     server.sendToSlot(i, new MessageEvent(eventNotice()));
                 } else if (event != null) {
-                    server.sendToSlot(i, new MessageEvent("The " + event.formatName() + " event of this lobby is over. A match here takes a deck built from "
+                    server.sendToSlot(i, new MessageEvent("The " + event.formatName() + AgentSession.EVENT_OVER + "A match here takes a deck built from "
                             + "its pool. Ready with yours, or leave the lobby if you were not in the event: the match waits for every player in it."));
+                }
+                if (event != null) {
+                    // Forge gives a drafter's seat to a new client under its name and sends it the pack, but not
+                    // the lobby, without which the client does not know it is seated. After the line, because a
+                    // bridge whose client is reconnecting ends that on the line, and the client drops a lobby that
+                    // comes before.
+                    sendLobby();
                 }
                 for (int j = 0; j < lobby.getNumberOfSlots(); j++) {
                     final LobbySlot slot = lobby.getSlot(j);

@@ -491,6 +491,91 @@ public class AgentHostedEventTest {
         assertFalse(starter.get("/status").getAsJsonObject("draft").get("awayDuringDraft").getAsBoolean());
     }
 
+    /**
+     * Once the pools are out the host opens the slot of a player whose connection breaks, and the player joins as a
+     * new one. Forge says so for the second slot and not for the first. Each seat keeps its pool and plays from it.
+     */
+    @Test(timeOut = 300_000)
+    public void aSeatWhoseConnectionBreaksAfterItsPoolPlaysTheMatch() throws Exception {
+        host(2, 0, new HostEvent(EventFormat.SEALED, "block", List.of(), "M11", 0, 0, 0));
+        final BridgeHttp[] seats = {seat(), seat()};
+        for (int i = 0; i < 2; i++) {
+            seats[i].post("/sit", BridgeHttp.body("port", hostPort, "name", "Pool" + i));
+            final int at = i;
+            AgentGameTest.waitFor("the seat is told of the event", 10_000, () -> !notice(seats[at]).isEmpty());
+        }
+        for (final BridgeHttp seat : seats) {
+            seat.post("/lobby/ready", BridgeHttp.body("ready", true));
+        }
+        for (final BridgeHttp seat : seats) {
+            AgentGameTest.waitFor("the pool arrives", 30_000, () -> seat.get("/status").getAsJsonObject("draft").get("poolReceived").getAsBoolean());
+        }
+        AgentGameTest.waitFor("the event is over", 10_000, () -> chat(seats[0]).contains("The sealed event is over"));
+        for (int i = 0; i < 2; i++) {
+            final BridgeHttp seat = seats[i];
+            buildDeck(seat);
+            dropAndComeBack(seat, "Pool" + i);
+            final JsonObject status = seat.get("/status");
+            assertTrue(status.getAsJsonObject("draft").get("poolReceived").getAsBoolean(), "the pool is kept: " + status);
+            assertFalse(status.getAsJsonObject("draft").get("awayDuringDraft").getAsBoolean(), status.toString());
+            assertTrue(status.getAsJsonObject("lobby").get("myDeck") == null || status.getAsJsonObject("lobby").get("myDeck").isJsonNull(), "the deck went with the slot: " + status);
+        }
+        for (final BridgeHttp seat : seats) {
+            buildDeck(seat);
+            seat.post("/lobby/ready", BridgeHttp.body("ready", true));
+        }
+        inGame(seats);
+        endMatch(seats[0], seats[1]);
+    }
+
+    /** Forge keeps the seat under the name the player has when the connection breaks, and speaks of the drafter by the name from the start. */
+    @Test(timeOut = 300_000)
+    public void aDrafterWhoChangedNameKeepsTheSeat() throws Exception {
+        host(2, 0, new HostEvent(EventFormat.BOOSTER_DRAFT, "cube", List.of("Cube Tutor 720"), null, 2, 0, 120, SequenceDraft.Variant.PANCAKE));
+        final BridgeHttp[] seats = {seat(), seat()};
+        for (int i = 0; i < 2; i++) {
+            seats[i].post("/sit", BridgeHttp.body("port", hostPort, "name", "Before" + i));
+            final int at = i;
+            AgentGameTest.waitFor("the seat is told the rules of the draft", 10_000, () -> notice(seats[at]).contains("No deck is needed to ready."));
+        }
+        for (final BridgeHttp seat : seats) {
+            seat.post("/lobby/ready", BridgeHttp.body("ready", true));
+        }
+        AgentGameTest.waitFor("a seat has the first pack", 60_000, () -> pending(seats[0]) || pending(seats[1]));
+        // The seat with no pack: none is sent again when it is back, so the host's line is all it gets.
+        final BridgeHttp waiter = pending(seats[0]) ? seats[1] : seats[0];
+        waiter.post("/lobby/name", BridgeHttp.body("name", "After"));
+        AgentGameTest.waitFor("the host has the new name", 10_000, () -> "After".equals(lobby.getSlot(0).getName()) || "After".equals(lobby.getSlot(1).getName()));
+        dropAndComeBack(waiter, "After");
+        assertTrue(chat(waiter).contains(" reconnected ") && !chat(waiter).contains("After reconnected "), "Forge uses the name from the start: " + chat(waiter));
+        assertTrue(waiter.get("/status").getAsJsonObject("draft").get("awayDuringDraft").getAsBoolean());
+    }
+
+    /** Breaks the connection of the seat in the slot of that name, and waits past the 5 s after which Forge's client asks for its seat again. */
+    private void dropAndComeBack(final BridgeHttp seat, final String name) throws Exception {
+        RemoteClient client = null;
+        for (int slot = 0; slot < lobby.getNumberOfSlots(); slot++) {
+            if (name.equals(lobby.getSlot(slot).getName())) {
+                client = FServerManager.getInstance().getClientBySlotIndex(slot);
+            }
+        }
+        final Field channel = RemoteClient.class.getDeclaredField("channel");
+        channel.setAccessible(true);
+        ((Channel) channel.get(client)).close();
+        AgentGameTest.waitFor("the client is reconnecting", 10_000, () -> "RECONNECTING".equals(reconnectState(seat)));
+        AgentGameTest.waitFor("the client is back", 20_000, () -> "CONNECTED".equals(reconnectState(seat)));
+        Thread.sleep(7_000);
+        final JsonObject status = seat.get("/status");
+        assertEquals(reconnectState(seat), "CONNECTED", status.toString());
+        final int slot = status.getAsJsonObject("lobby").get("mySlot").getAsInt();
+        assertTrue(slot >= 0 && name.equals(lobby.getSlot(slot).getName()), "the seat is in its slot: " + status);
+        assertTrue(FServerManager.getInstance().getClientBySlotIndex(slot) != null);
+    }
+
+    private static String reconnectState(final BridgeHttp seat) throws Exception {
+        return seat.get("/status").getAsJsonObject("connection").get("reconnectState").getAsString();
+    }
+
     /** A drafter's seat can be taken back by a new client under the same name, as after its program was started again. */
     @Test(timeOut = 300_000)
     public void aNewClientTakesADraftersSeatBack() throws Exception {
