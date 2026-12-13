@@ -1,6 +1,7 @@
 package forge.agent;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -81,6 +82,8 @@ public final class MatchHost {
     private final Set<Integer> deckless = new HashSet<>();
     /** Slots that read as a player's with no client connected, and at how many looks in a row. */
     private final Map<Integer, Integer> absent = new HashMap<>();
+    /** For such a slot, who was in the lobby when Forge was last asked to drop its record of the lost client. */
+    private final Map<Integer, String> asked = new HashMap<>();
     /** A pool Forge sent to a slot nobody was in, and the name the slot had then. */
     record Missed(Deck pool, String name) { }
 
@@ -455,27 +458,25 @@ public final class MatchHost {
      * was not back when it ended is one. Forge picked for them, kept their slot and sent their pool to nobody,
      * so the others would be left waiting on it.
      *
-     * <p>It takes three looks in a row, since Forge shares no lock for this. The first only notes the slot: a
-     * slot reads REMOTE a moment before Forge maps a joining client to it. The second asks Forge to drop the
-     * record it keeps of the lost client, and either that or the player's login takes the record, never both.
-     * The third asks again and opens the slot itself only when Forge answers that it keeps no lost client at all,
-     * since a record left behind would give a later login the slot back. That last step is not safe against a
-     * login in the same instant, which only Forge could make it.
+     * <p>The first look only notes the slot: a slot reads REMOTE a moment before Forge maps a joining client to
+     * it. The second asks Forge to drop the record it keeps of the lost client, and either that or the player's
+     * login takes the record, never both. The host does not open a slot itself, which it could not do in one
+     * step with a login. A slot Forge does not open is left, and Forge is asked again when the lobby changes.
      */
     private void freeAbsentPlayers() {
         for (int i = 0; i < lobby.getNumberOfSlots(); i++) {
             final LobbySlot slot = lobby.getSlot(i);
             if (slot.getType() != LobbySlotType.REMOTE || server.getClientBySlotIndex(i) != null) {
                 absent.remove(i);
+                asked.remove(i);
                 continue;
             }
             final int looks = absent.merge(i, 1, Integer::sum);
-            if (looks == 1) {
+            final String lobbyNow = whoIsHere();
+            if (looks == 1 || lobbyNow.equals(asked.get(i))) {
                 continue;
             }
-            if (looks > 3) {
-                continue;
-            }
+            asked.put(i, lobbyNow);
             final String name = slot.getName();
             final boolean poolless = undelivered.containsKey(i);
             // Forge keeps the lost client under its login name and gives a login with that name the old slot
@@ -487,18 +488,25 @@ public final class MatchHost {
                 // needs no name.
                 answer = askForge("/skipreconnect");
             }
-            if (looks == 3 && nobodyIn(i)) {
-                if ("No players are currently disconnected.".equals(answer)) {
-                    lobby.disconnectPlayer(i);
-                } else {
-                    log("slot " + i + " is left to " + name + ", who is not connected: Forge keeps lost clients the host cannot name");
-                }
+            if (nobodyIn(i)) {
+                // Two lost clients Forge cannot be told apart by name, or none on record for the slot.
+                log("slot " + i + " is left to " + name + ", who is not connected. Forge answered: " + answer);
             }
             if (lobby.getSlot(i).getType() != LobbySlotType.REMOTE) {
                 absent.remove(i);
+                asked.remove(i);
                 say(name + (poolless ? " was not connected when the draft ended and has no pool." : " is not connected.") + " The slot is open again.");
             }
         }
+    }
+
+    /** Each slot's type and whether a client is in it. */
+    private String whoIsHere() {
+        final StringBuilder here = new StringBuilder();
+        for (int i = 0; i < lobby.getNumberOfSlots(); i++) {
+            here.append(lobby.getSlot(i).getType()).append(server.getClientBySlotIndex(i) == null ? "- " : "+ ");
+        }
+        return here.toString();
     }
 
     private boolean nobodyIn(final int i) {
@@ -651,9 +659,11 @@ public final class MatchHost {
 
                 @Override
                 public void draftSeatPicked(final int seatIndex, final int[] seatQueueDepths) {
-                    // Forge tells every seat of the last pick and then sends the pools, in one go.
+                    // Forge tells every seat of the last pick and then sends the pools, in one go. No seat has a
+                    // pack left after the last pick of a round, and the next round's packs go out with that news,
+                    // so with the draft finished it is the last pick of the draft.
                     final BoosterDraftHost draftHost = lobby.getDraftHost();
-                    if (draftHost != null && draftHost.isFinished()) {
+                    if (draftHost != null && draftHost.isFinished() && Arrays.stream(seatQueueDepths).allMatch(depth -> depth == 0)) {
                         lastPickSent = true;
                     }
                 }
@@ -676,6 +686,14 @@ public final class MatchHost {
             }
             log("draft started, seats:" + seating);
             while (!stopped && !lobby.getDraftHost().isFinished()) {
+                // A player who leaves while Forge starts the draft, before it is in the phase DRAFTING, has
+                // the slot opened and the draft is not told (FServerManager.channelInactive). The draft would
+                // wait for that seat's pick. Telling it again of a seat it knows is gone does nothing.
+                for (final EventParticipant p : e.getParticipants()) {
+                    if (p.isHuman() && p.getLobbySlotIndex() >= 0 && lobby.getSlot(p.getLobbySlotIndex()).getType() == LobbySlotType.OPEN) {
+                        lobby.getDraftHost().onSeatDisconnected(p.getSeatIndex());
+                    }
+                }
                 Thread.sleep(POLL_MILLIS);
             }
             if (stopped) {

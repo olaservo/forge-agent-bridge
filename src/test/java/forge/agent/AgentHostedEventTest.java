@@ -29,6 +29,7 @@ import forge.game.zone.ZoneType;
 import forge.gamemodes.match.HostedMatch;
 import forge.gamemodes.match.LobbySlotType;
 import forge.gamemodes.net.EventFormat;
+import forge.gamemodes.net.EventPhase;
 import forge.gamemodes.net.NetworkEvent;
 import forge.gamemodes.net.server.FServerManager;
 import forge.gamemodes.net.server.ServerGameLobby;
@@ -191,6 +192,30 @@ public class AgentHostedEventTest {
         AgentGameTest.waitFor("the host opens the slot of the drafter who dropped", 10_000,
                 () -> lobby.getSlot(1).getType() == LobbySlotType.OPEN && chat(stays).contains("was not connected when the draft ended"));
         assertTrue(chat(stays).contains("Host forced AI takeover for DropBot ."), "Forge dropped its record of the lost client");
+    }
+
+    /**
+     * A player who leaves while Forge starts the draft has the slot opened without the draft being told, and
+     * the draft would wait for that seat's pick. The host tells the draft, which picks for the seat.
+     */
+    @Test(timeOut = 300_000)
+    public void aSeatWhoseSlotOpensDuringTheDraftIsPickedFor() throws Exception {
+        host(2, 0, new HostEvent(EventFormat.BOOSTER_DRAFT, "block", List.of(), "M11", 2, 0, 0));
+        final BridgeHttp stays = seat();
+        final BridgeHttp drops = seat();
+        stays.post("/sit", BridgeHttp.body("port", hostPort, "name", "StayBot"));
+        drops.post("/sit", BridgeHttp.body("port", hostPort, "name", "DropBot"));
+        stays.post("/lobby/ready", BridgeHttp.body("ready", true));
+        drops.post("/lobby/ready", BridgeHttp.body("ready", true));
+        AgentGameTest.waitFor("the draft starts", 20_000, () -> drops.get("/status").getAsJsonObject("draft").get("pickPending").getAsBoolean());
+        // The phase Forge is in while it starts the draft, where a player who leaves is not the draft's concern.
+        lobby.getCurrentEvent().setPhase(EventPhase.LOBBY_GATHER);
+        drops.post("/disconnect", new JsonObject());
+        AgentGameTest.waitFor("Forge opens the slot", 10_000, () -> lobby.getSlot(1).getType() == LobbySlotType.OPEN);
+        lobby.getCurrentEvent().setPhase(EventPhase.DRAFTING);
+
+        assertTrue(draft(stays) > 0, "the seat that stayed drafts to the end");
+        AgentGameTest.waitFor("the host unreadies the seat that stayed", 10_000, () -> !lobby.getSlot(0).isReady());
     }
 
     /** The host waits for the thread that sends the pools to leave Forge's draft host. */
