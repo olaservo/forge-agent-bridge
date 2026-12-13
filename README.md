@@ -30,7 +30,7 @@ mvn -B package -Dforge.jar=<absolute path to the Forge jar-with-dependencies>
 
 This writes `target/forge-agent-bridge-0.1.12.jar`.
 
-That builds for Forge 2.0.16. For a 2.0.17 snapshot add `-Dforge.api=2.0.17`. The Forge calls that differ between the two are in `src/forge-2.0.16` and `src/forge-2.0.17`.
+That builds for Forge 2.0.17, so far a daily snapshot. For the 2.0.16 release add `-Dforge.api=2.0.16`. The Forge calls that differ between the two are in `src/forge-2.0.16` and `src/forge-2.0.17`.
 
 ## Run
 

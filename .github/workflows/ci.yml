@@ -10,13 +10,17 @@ permissions:
   contents: read
 
 env:
-  # The Forge desktop release the bridge is built and tested against.
+  # The newest Forge release the bridge is built and tested against, next to the daily snapshot.
   FORGE_VERSION: 2.0.16
 
 jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        forge: [release, snapshot]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v6
@@ -24,30 +28,50 @@ jobs:
           distribution: temurin
           java-version: 21
           cache: maven
-      - name: Cache the Forge release
+      - name: Choose the Forge build
+        id: version
+        env:
+          KIND: ${{ matrix.forge }}
+        run: |
+          set -euo pipefail
+          tag="forge-$FORGE_VERSION"
+          version="$FORGE_VERSION"
+          api="$FORGE_VERSION"
+          if [ "$KIND" = snapshot ]; then
+            tag=daily-snapshots
+            version=$(curl -fsSL "https://github.com/Card-Forge/forge/releases/download/$tag/version.txt" | tr -d '\r\n')
+            [[ "$version" =~ ^[0-9.]+-SNAPSHOT-[0-9.]+$ ]]
+            api=$(ls -d src/forge-* | sed 's#src/forge-##' | sort -V | tail -1)
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "url=https://github.com/Card-Forge/forge/releases/download/$tag/forge-installer-$version.tar.bz2" >> "$GITHUB_OUTPUT"
+          echo "FORGE_API=$api" >> "$GITHUB_ENV"
+      - name: Cache the Forge build
         id: forge
         uses: actions/cache@v6
         with:
           path: forge.tar.bz2
-          key: forge-${{ env.FORGE_VERSION }}
-      - name: Download the Forge release
+          key: forge-${{ steps.version.outputs.version }}
+      - name: Download the Forge build
         if: steps.forge.outputs.cache-hit != 'true'
-        run: curl -fsSL -o forge.tar.bz2 "https://github.com/Card-Forge/forge/releases/download/forge-${FORGE_VERSION}/forge-installer-${FORGE_VERSION}.tar.bz2"
+        env:
+          URL: ${{ steps.version.outputs.url }}
+        run: curl -fsSL -o forge.tar.bz2 "$URL"
       - name: Unpack Forge
         run: |
           mkdir "$RUNNER_TEMP/forge"
           tar -xjf forge.tar.bz2 -C "$RUNNER_TEMP/forge"
-          jar=$(find "$RUNNER_TEMP/forge" -name "forge-gui-desktop-${FORGE_VERSION}-jar-with-dependencies.jar")
+          jar=$(find "$RUNNER_TEMP/forge" -name "forge-gui-desktop-*-jar-with-dependencies.jar")
           test -f "$jar"
           echo "FORGE_JAR=$jar" >> "$GITHUB_ENV"
           echo "FORGE_HOME=$(dirname "$jar")" >> "$GITHUB_ENV"
       - name: Build
-        run: mvn -B package -Dforge.jar="$FORGE_JAR"
+        run: mvn -B package -Dforge.api="$FORGE_API" -Dforge.jar="$FORGE_JAR"
       # Hosts a draft and matches in-process. About 18 minutes on a laptop, so not on every push.
       - name: Test
         if: github.event_name != 'push'
-        run: mvn -B test -DskipTests=false -Dforge.jar="$FORGE_JAR" -Dforge.home="$FORGE_HOME"
+        run: mvn -B test -DskipTests=false -Dforge.api="$FORGE_API" -Dforge.jar="$FORGE_JAR" -Dforge.home="$FORGE_HOME"
       - uses: actions/upload-artifact@v7
         with:
-          name: forge-agent-bridge
+          name: forge-agent-bridge-forge-${{ steps.version.outputs.version }}
           path: target/forge-agent-bridge-*.jar
