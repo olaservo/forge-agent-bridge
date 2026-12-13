@@ -57,11 +57,13 @@ public class AgentAutoPassTest {
 
     /**
      * Plays to the end of a host turn that follows one of the seat's own, and returns the priority prompts
-     * the seat got on it, as "phase prompt".
+     * the seat got on it, as "phase prompt". A prompt holds the game until the seat answers it, so a host
+     * turn that is over before the seat's view is read again asked nothing.
      */
     private List<String> hostTurn(final String mode) throws Exception {
         final List<String> asked = new ArrayList<>();
         boolean myTurnSeen = false;
+        int myTurn = -1;
         int hostTurn = -1;
         int lastPrompt = -1;
         final long deadline = System.currentTimeMillis() + 120_000;
@@ -75,7 +77,7 @@ public class AgentAutoPassTest {
             final int turn = g.get("turn").getAsInt();
             final boolean asks = g.get("priorityPrompt").getAsBoolean() && AgentGameTest.iHavePriority(g)
                     && g.getAsJsonObject("buttons").get("okEnabled").getAsBoolean();
-            if (mine && hostTurn >= 0) {
+            if (mine && (hostTurn >= 0 || myTurnSeen && turn > myTurn)) {
                 return asked; // the host's turn is over
             }
             if (mine) {
@@ -84,6 +86,7 @@ public class AgentAutoPassTest {
                 if (asks && phase.startsWith("MAIN")) {
                     assertFalse(g.get("autoPassNow").getAsBoolean(), "auto-pass is off on the seat's own main phase: " + g);
                     myTurnSeen = true;
+                    myTurn = turn;
                 }
             } else if (myTurnSeen && !phase.isEmpty()) {
                 hostTurn = turn;
