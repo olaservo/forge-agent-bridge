@@ -45,6 +45,7 @@
   main.over { display: block; max-width: 900px; margin: 0 auto; }
   main.over aside { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: start; max-height: none; }
   main.over #last { grid-column: 1 / -1; }
+  summary { cursor: pointer; font-weight: 600; }
   aside section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; }
   aside ul { list-style: none; margin: 0; padding: 0; }
   aside li { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; padding: 1px 3px; border-radius: 4px; }
@@ -85,6 +86,7 @@
     <section id="last" hidden></section>
     <section id="mine"></section>
     <section id="theirs"></section>
+    <section><details><summary>Rules</summary><p id="rules"></p></details></section>
   </aside>
 </main>
 <div id="preview" hidden></div>
@@ -406,6 +408,7 @@ function showMessage(text, askCode) {
 }
 
 function draw() {
+  $("rules").textContent = state.rules;
   $("title").textContent = state.format + (/draft$/i.test(state.format) ? ", " : " draft, ") + state.cube;
   hidePreview();
   if (!state.started) {

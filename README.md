@@ -139,9 +139,9 @@ With `--variant <name>` and `--cube <name>` the draft is a two-player draft from
 ... forge.agent.MatchHost --port 36743 --seats 2 --draft --cube "Best of Innistrad" --variant glimpse
 ```
 
-- `SequenceDraft` holds the rules. It is a `BoosterDraft` that Forge's lobby runs as it runs a booster draft, so a seat is sent the pack when it is its turn and picks one card, in a Forge client or through the bridge. When the next card is the same seat's, it is sent the same pack again with one card fewer.
-- Glimpse here is the 1-2-1 draft, also called Hidden Rochester: one seat picks one of four cards, the other picks two, and the first gets the last. It is not the draft of the same name where each pick from a 15-card pack is followed by two burns.
-- Basic lands are left out of the deal, and so are cards that act during a draft, such as Cogwork Librarian and Agent of Acquisitions: Forge applies those as the card is picked, which the fixed order of picks here has no room for. The host prints the names it left out. The rest of the cube's cards are shuffled and the draft's number dealt: 90 for Rochester (6 packs of 15), 88 for Glimpse (22 of 4), 84 for Double Rochester (12 of 7), 198 for Pancake (18 of 11). A cube with fewer stops the host with exit code 2. A card the cube lists twice is dealt as two cards. Conspiracies are left out too, since a deck built from the pool has no place for them, and so is a name in the cube's list that Forge has no card for.
+- [`SequenceDraft.Variant`](src/main/java/forge/agent/SequenceDraft.java) holds the rules and the packs of each. `SequenceDraft` is a `BoosterDraft` that Forge's lobby runs as it runs a booster draft, so a seat is sent the pack when it is its turn and picks one card, in a Forge client or through the bridge. When the next card is the same seat's, it is sent the same pack again with one card fewer.
+- Glimpse here is the 1-2-1 draft, also called Hidden Rochester. It is not the draft of the same name where each pick from a 15-card pack is followed by two burns.
+- Basic lands are left out of the deal, and so are cards that act during a draft, such as Cogwork Librarian and Agent of Acquisitions: Forge applies those as the card is picked, which the fixed order of picks here has no room for. The host prints the names it left out. The rest of the cube's cards are shuffled and the draft's number dealt. A cube with fewer stops the host with exit code 2. A card the cube lists twice is dealt as two cards. Conspiracies are left out too, since a deck built from the pool has no place for them, and so is a name in the cube's list that Forge has no card for.
 - The host's line to a player who joins is also `lobby.event.notice` in a bridge seat's status, until the event's pool arrives or the seat disconnects. Chat keeps its last 20 lines.
 - A Forge client shows a pack to the seat whose turn it is and to no one else. So in Rochester, which is an open draft on paper, a seat does not see the other seat's picks: it sees the pack when it comes back with a card gone.
 - In Pancake a seat picks the two cards it burns like any others. The host takes each out of the seat's pool as it is picked. A Forge client keeps its own list of the seat's picks and shows them there until the pool arrives.
@@ -158,17 +158,7 @@ With `--variant <name>` and `--cube <name>` the draft is a two-player draft from
 ... forge.agent.MatchHost --port 36743 --seats 2 --draft --cube "Best of Innistrad" --variant winston
 ```
 
-| `--variant` | Cards | The draft |
-|---|---|---|
-| `grid` | 162 | 18 grids of nine, face up. One seat takes a row or a column, the other takes one of what is left. Who goes first changes with each grid. |
-| `winston` | 90 | A stock and three piles of one card, face down. A seat looks at the piles in order and takes one, or passes it, which adds a card to it. Passing all three gives the top card of the stock. A pile that is taken starts again with one card. |
-| `winchester` | 90 | Winston with the piles face up. |
-| `solomon` | 96 | 12 rounds of eight cards. One seat splits them into two piles, the other takes the pile it wants. Who splits changes with each round. |
-| `backdraft` | 90 | Each seat builds three packs of 15 from its 45 cards, unseen by the other. The packs are drafted one at a time, and the seat that did not build the pack picks first: one card, then two each in turn. |
-| `glide` | 90 | Three cards face up. Both seats choose one at the same time, and the cards taken are replaced. When both choose the same card the seat with priority gets it, the other takes one of those left, and priority passes to that seat. |
-| `twisted` | 120 | One stack. On a turn a seat sees the top card and takes it, or skips it once, onto an open discard, and takes the next. Once a turn it may buy a card of the discard for three of its pool. |
-| `shared-sealed` | 180 | One open pool. One card for the first seat, then two each in turn, until each has 45. |
-
+- The rules of each are in [`TableDraft.Format`](src/main/java/forge/agent/TableDraft.java), with the number of cards it deals. That text is what the host says in chat, what the page shows and what `GET /table` gives a seat.
 - Where the written rules of a format leave something open, the host decides it: in Winston and Winchester the last pile cannot be passed when the stock has fewer than two cards, so that each turn gives a card. The priority in Glide, the order of picks from a Backdraft pack, the size of the Twisted stack and the picking order of Shared Sealed are this host's as well.
 - Two players join the lobby from Forge clients or bridge seats and ready up as for any draft. The host sends each of them, in chat and to that player only, the address of the draft's page with the seat's code after the `#`. The page works in any browser that reaches the host, so it does not have to be on the machine that runs the Forge client.
 - The page listens on all of the host's network addresses, on the port after `--port`, or on a free one when that is taken. The `MATCH_HOST_READY` line has it as ` table=<port>`. Whoever has a seat's address can see and make that seat's moves. The page is served over plain HTTP.
