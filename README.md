@@ -130,7 +130,7 @@ With `--draft` or `--sealed` the host runs that event for its seats before the m
 The product is one of:
 
 - `--set <code>`: every pack is from that set, three for a draft and six for sealed. The host finds the block that holds the set in Forge's `res/blockdata/blocks.txt`. `--choose` is refused with it. For packs from more than one set use `--pool block`.
-- `--cube <name>`: a cube, by the `Name` of its `.draft` file in Forge's `res/draft`. For sealed the name is that of a `.sealed` file in `res/sealed`, and Forge then asks how many boosters each player opens, so add `--choose <n>` with 3 to 12.
+- `--cube <name>`: a cube, by the `Name` of its `.draft` file in Forge's `res/draft`. For sealed the name is that of a `.sealed` file in `res/sealed`, and Forge then asks how many boosters each player opens, so add `--choose <n>` with 3 to 12. A cube that gives out each card once can run out, and the host refuses one that does not hold a pool for every seat.
 - `--pool <type>` with one `--choose <text>` for each choice Forge then asks for, in order. The types are Forge's own: `full` (every card in Forge), `block`, `fantasy`, `cube`, `chaos` (draft only), `cubecobra` and `prerelease` (sealed only). For `block` the choices are the block's name and then the packs, as `DKA/ISD/ISD` for a draft. For `chaos` it is the theme, for `cubecobra` the cube's id or URL and for sealed then the number of boosters, 3 to 12, and for sealed from `full` the number of boosters.
 
 Forge asks for a product in dialogs. The host answers them from these options and shows none. A choice Forge does not offer stops the host with exit code 2 and a line that names the dialog and lists up to 12 of the choices it offered, those that contain the given text first.

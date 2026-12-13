@@ -327,6 +327,25 @@ public class AgentHostedEventTest {
         AgentGameTest.waitFor("the host ends the match", 30_000, () -> lobby.getHostedMatch() == null);
     }
 
+    /**
+     * Forge's MTGACube gives out each card once, and twelve boosters for each of three seats take more commons
+     * than it has. Forge fails part way through the pools, so the host opens a pool for every seat before the
+     * lobby opens.
+     */
+    @Test
+    public void aSingletonCubeTooSmallForTheSeatsIsRefused() throws Exception {
+        try {
+            new MatchHost(RiggedMatch.freePort(), 3, false, 1, 2, List.of(),
+                    new HostEvent(EventFormat.SEALED, "cube", List.of("MTGACube", "12"), null, 0, 0, 0)).open();
+            throw new AssertionError("a cube that runs out is refused");
+        } catch (final IllegalArgumentException e) {
+            assertTrue(e.getMessage().contains("The cube MTGACube does not hold a sealed pool for each of 3 seats") && e.getMessage().contains("depleted"), e.getMessage());
+        }
+        assertNull(((AgentGuiBase) GuiBase.getInterface()).script);
+        host(2, 1, new HostEvent(EventFormat.SEALED, "cube", List.of("MTGACube", "3"), null, 0, 0, 0));
+        assertTrue(host.eventLine().contains("format=sealed"), host.eventLine());
+    }
+
     @Test
     public void aProductForgeDoesNotHaveIsRefusedWithItsChoices() throws Exception {
         try {

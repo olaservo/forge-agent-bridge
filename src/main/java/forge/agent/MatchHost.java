@@ -19,6 +19,7 @@ import forge.gamemodes.limited.BoosterDraft;
 import forge.gamemodes.limited.IBoosterDraft;
 import forge.gamemodes.limited.LimitedPlayer;
 import forge.gamemodes.limited.LimitedPlayerAI;
+import forge.gamemodes.limited.LimitedPoolType;
 import forge.gamemodes.limited.SealedCardPoolGenerator;
 import forge.gamemodes.limited.SealedDeckBuilder;
 import forge.gamemodes.match.GameLobby.GameLobbyData;
@@ -356,6 +357,9 @@ public final class MatchHost {
      */
     private void configureEvent() {
         final AgentGuiBase gui = (AgentGuiBase) GuiBase.getInterface();
+        if (!event.isDraft() && event.poolType() == LimitedPoolType.Custom) {
+            rehearseSealedPools(gui);
+        }
         // It stays for the life of the host: a message Forge would show in a dialog is logged.
         gui.script = script;
         lobby.createEvent(event.format);
@@ -377,6 +381,35 @@ public final class MatchHost {
                     + ". It set up " + lobby.getCurrentEvent().getProductDescription() + ".");
         }
         script.setUpDone();
+    }
+
+    /**
+     * A cube marked singleton gives out each card once, and Forge fails part way through the pools when it runs
+     * out (UnOpenedProduct.getBoosterPack), with some players holding a pool. This opens a pool for every seat
+     * from a second copy of the product first. A cube Forge cannot set up at all is left to the real set-up to refuse.
+     */
+    private void rehearseSealedPools(final AgentGuiBase gui) {
+        final DialogScript before = gui.script;
+        gui.script = event.script();
+        final SealedCardPoolGenerator rehearsal;
+        try {
+            rehearsal = new SealedCardPoolGenerator(event.poolType());
+        } catch (final RuntimeException e) {
+            return;
+        } finally {
+            gui.script = before;
+        }
+        if (rehearsal.isEmpty()) {
+            return;
+        }
+        try {
+            for (int i = 0; i < seats; i++) {
+                rehearsal.getCardPool(false);
+            }
+        } catch (final RuntimeException e) {
+            throw new IllegalArgumentException("The cube " + rehearsal.getProductName() + " does not hold a sealed pool for each of " + seats
+                    + " seats. Forge: " + e.getMessage() + ". Host fewer seats or give a lower --choose.", e);
+        }
     }
 
     /** The draft with its product, pod size and pick rule, before any seat is in it. */
