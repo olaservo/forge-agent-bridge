@@ -17,7 +17,7 @@ if [ "$RESULT" = success ] || [ "$RESULT" = failure ]; then
   if [ "$RESULT" = failure ] && [ "$last" != "$marker" ]; then
     comment "The bridge fails against Forge ${VERSION:-snapshot}. [Run]($run)."$'\n\n'"$marker"
   elif [ "$RESULT" = success ] && [ "$last" = '<!-- forge-snapshot:failure -->' ]; then
-    comment "The bridge passes again, against Forge $VERSION. [Run]($run) with the files."$'\n\n'"$marker"
+    comment "The bridge passes again, against Forge $VERSION. [Run]($run) with the jar."$'\n\n'"$marker"
   fi
 fi
 

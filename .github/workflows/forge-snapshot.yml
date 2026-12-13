@@ -1,7 +1,8 @@
 name: Forge snapshot
 
 # Forge replaces its daily snapshot around 18:30 UTC, and its network code changes between them. This builds and
-# tests the bridge against each one and keeps the files of the last two weeks, which Forge does not.
+# tests the bridge against each one. It keeps the bridge it built, not a copy of Forge, whose package has art and music
+# under licenses of their own.
 on:
   schedule:
     - cron: '30 19 * * *'
@@ -43,31 +44,31 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           mkdir "$RUNNER_TEMP/kept" "$RUNNER_TEMP/forge"
           gh api repos/Card-Forge/forge/releases/tags/daily-snapshots --jq '.assets[] | "\(.digest)  \(.name)" | ltrimstr("sha256:")' > "$RUNNER_TEMP/digests"
-          cd "$RUNNER_TEMP/kept"
-          for name in "forge-installer-$version.tar.bz2" "forge-android-$version-signed-aligned.apk"; do
-            curl -fsSL -o "$name" "$SNAPSHOT/$name"
-            grep -F "  $name" "$RUNNER_TEMP/digests" | sha256sum -c -
-          done
-          tar -xjf "forge-installer-$version.tar.bz2" -C "$RUNNER_TEMP/forge"
+          cd "$RUNNER_TEMP"
+          name="forge-installer-$version.tar.bz2"
+          curl -fsSL -o "$name" "$SNAPSHOT/$name"
+          grep -F "  $name" digests | sha256sum -c -
+          tar -xjf "$name" -C forge
           jar=$(find "$RUNNER_TEMP/forge" -name 'forge-gui-desktop-*-jar-with-dependencies.jar')
           test -f "$jar"
           echo "FORGE_JAR=$jar" >> "$GITHUB_ENV"
           echo "FORGE_HOME=$(dirname "$jar")" >> "$GITHUB_ENV"
       - name: Build
+        env:
+          VERSION: ${{ steps.download.outputs.version }}
         run: |
           api=$(ls -d src/forge-* | sed 's#src/forge-##' | sort -V | tail -1)
           echo "FORGE_API=$api" >> "$GITHUB_ENV"
           mvn -B package -Dforge.api="$api" -Dforge.jar="$FORGE_JAR"
-          cp target/forge-agent-bridge-*.jar "$RUNNER_TEMP/kept/"
+          for jar in target/forge-agent-bridge-*.jar; do cp "$jar" "$RUNNER_TEMP/kept/$(basename "$jar" .jar)-forge-$VERSION.jar"; done
       - name: Test
         run: mvn -B test -DskipTests=false -Dforge.api="$FORGE_API" -Dforge.jar="$FORGE_JAR" -Dforge.home="$FORGE_HOME"
-      - name: Keep the snapshot and the bridge built for it
+      - name: Keep the bridge built for it
         uses: actions/upload-artifact@v7
         with:
-          name: forge-${{ steps.download.outputs.version }}
+          name: forge-agent-bridge-forge-${{ steps.download.outputs.version }}
           path: ${{ runner.temp }}/kept/
-          compression-level: 0
-          retention-days: 14
+          retention-days: 90
 
   notify:
     name: Comment when something changed
