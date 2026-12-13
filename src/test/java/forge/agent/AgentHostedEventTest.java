@@ -44,6 +44,9 @@ import forge.gamemodes.limited.LimitedPlayerAI;
 import forge.gui.GuiBase;
 import forge.item.PaperCard;
 import forge.item.PaperCardPredicates;
+import forge.localinstance.properties.ForgePreferences;
+import forge.localinstance.properties.ForgePreferences.FPref;
+import forge.model.FModel;
 
 /**
  * {@link MatchHost} running a draft and a sealed event before its matches, with bridge seats and no seat of
@@ -601,6 +604,22 @@ public class AgentHostedEventTest {
         assertNull(((AgentGuiBase) GuiBase.getInterface()).script);
         host(2, 1, new HostEvent(EventFormat.SEALED, "cube", List.of("MTGACube", "3"), null, 0, 0, 0));
         assertTrue(host.eventLine().contains("format=sealed"), host.eventLine());
+    }
+
+    /** An import from CubeCobra saves every preference while the event is set up, so the host's own are out of the way then. */
+    @Test
+    public void theHostsSettingsAreNotInThePreferencesWhileTheEventIsSetUp() {
+        final ForgePreferences here = FModel.getPreferences();
+        final String before = here.getPref(FPref.UI_MATCHES_PER_GAME);
+        final String inFile = new ForgePreferences().getPref(FPref.UI_MATCHES_PER_GAME);
+        final String hosts = "5".equals(inFile) ? "3" : "5";
+        here.setPref(FPref.UI_MATCHES_PER_GAME, hosts);
+        try {
+            MatchHost.withOwnPreferences(() -> assertEquals(here.getPref(FPref.UI_MATCHES_PER_GAME), inFile));
+            assertEquals(here.getPref(FPref.UI_MATCHES_PER_GAME), hosts);
+        } finally {
+            here.setPref(FPref.UI_MATCHES_PER_GAME, before);
+        }
     }
 
     @Test

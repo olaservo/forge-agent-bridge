@@ -46,6 +46,7 @@ import forge.interfaces.IUpdateable;
 import forge.item.PaperCard;
 import forge.item.PreconDeck;
 import forge.localinstance.properties.ForgeNetPreferences.FNetPref;
+import forge.localinstance.properties.ForgePreferences;
 import forge.localinstance.properties.ForgePreferences.FPref;
 import forge.model.FModel;
 import forge.util.MyRandom;
@@ -273,7 +274,8 @@ public final class MatchHost {
             sources.add(i < aiDecks.size() ? "" : ", picked at random from Forge's precons");
         }
         // Forge takes the games per match from this preference when a match starts (HostedMatch.getDefaultRules).
-        // It is set for this process only. Nothing here saves the preferences file.
+        // It is set for this process only. Forge saves the preferences file when it imports a cube, and
+        // withOwnPreferences keeps this out of that.
         FModel.getPreferences().setPref(FPref.UI_MATCHES_PER_GAME, String.valueOf(games));
         // A match with one human in it asks for the player name in a dialog when this preference is blank, and
         // saves the preferences file (HostedMatch.startGame). The host has no player of its own to name.
@@ -344,7 +346,7 @@ public final class MatchHost {
         lobby.setLimitedMode(limited);
         if (event != null) {
             try {
-                configureEvent();
+                withOwnPreferences(this::configureEvent);
             } catch (final RuntimeException e) {
                 server.stopServer();
                 releaseDialogs();
@@ -352,6 +354,28 @@ public final class MatchHost {
             }
         }
         return lobby;
+    }
+
+    /**
+     * Runs a step with the preferences as they are in the machine's file, and puts this process's own settings
+     * back after it. An import from CubeCobra saves every preference (CubeImporter.parseFromURL), and the host's
+     * games per match, language and player name are not the machine's to keep.
+     */
+    static void withOwnPreferences(final Runnable step) {
+        final ForgePreferences here = FModel.getPreferences();
+        final ForgePreferences file = new ForgePreferences();
+        final Map<FPref, String> changed = new HashMap<>();
+        for (final FPref pref : FPref.values()) {
+            if (!here.getPref(pref).equals(file.getPref(pref))) {
+                changed.put(pref, here.getPref(pref));
+                here.setPref(pref, file.getPref(pref));
+            }
+        }
+        try {
+            step.run();
+        } finally {
+            changed.forEach(here::setPref);
+        }
     }
 
     /**
