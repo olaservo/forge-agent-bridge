@@ -231,6 +231,11 @@ public final class MatchHost {
             System.err.println("[match-host] " + e.getMessage());
             System.exit(2);
             return;
+        } catch (final Exception e) {
+            // Forge throws the BindException of a port in use undeclared, and its threads would keep the process alive.
+            System.err.println("[match-host] could not start on port " + port + ": " + e);
+            System.exit(1);
+            return;
         }
         host.copilot = Copilot.fromArgs(args);
         if (host.copilot != null) {

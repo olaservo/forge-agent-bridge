@@ -30,6 +30,7 @@ import forge.gamemodes.net.NetworkEventView;
 import forge.gamemodes.net.client.ClientGameLobby;
 import forge.item.PaperCard;
 import forge.trackable.TrackableObject;
+import forge.trackable.TrackableProperty;
 import forge.util.collect.FCollection;
 import forge.util.collect.FCollectionView;
 
@@ -400,15 +401,7 @@ final class Snapshots {
             pm.put("librarySize", p.getZoneSize(ZoneType.Library));
             pm.put("graveyardSize", p.getZoneSize(ZoneType.Graveyard));
             pm.put("exileSize", p.getZoneSize(ZoneType.Exile));
-            // Mana floating in the pool, by the letter of its colour. Empty when there is none.
-            final Map<String, Integer> mana = new LinkedHashMap<>();
-            for (int i = 0; i < ManaAtom.MANATYPES.length; i++) {
-                final int amount = p.getMana(ManaAtom.MANATYPES[i]);
-                if (amount > 0) {
-                    mana.put(MANA_LETTERS[i], amount);
-                }
-            }
-            pm.put("mana", mana);
+            pm.put("mana", mana(p));
             pm.put("battlefield", cards(gui, p.getBattlefield()));
             pm.put("graveyard", cards(gui, p.getGraveyard()));
             if (isMe) {
@@ -583,6 +576,22 @@ final class Snapshots {
             out.add(em);
         }
         return out;
+    }
+
+    /** Mana floating in the pool, by the letter of its colour. Empty when there is none. */
+    static Map<String, Integer> mana(final PlayerView p) {
+        final Map<String, Integer> mana = new LinkedHashMap<>();
+        // A player's view can arrive before its pool, and PlayerView.getMana fails without one.
+        if (p.getProps().get(TrackableProperty.Mana) == null) {
+            return mana;
+        }
+        for (int i = 0; i < ManaAtom.MANATYPES.length; i++) {
+            final int amount = p.getMana(ManaAtom.MANATYPES[i]);
+            if (amount > 0) {
+                mana.put(MANA_LETTERS[i], amount);
+            }
+        }
+        return mana;
     }
 
     private static List<Map<String, Object>> cards(final AgentGuiGame gui, final FCollectionView<CardView> cards) {

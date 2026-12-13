@@ -45,6 +45,7 @@ final class RiggedMatch {
 
     static final String ME = "AgentBot";
     static final String HOST = "HostAI";
+    private static final int LOW_LIFE = 10;
 
     ServerGameLobby lobby;
     int hostPort;
@@ -155,7 +156,23 @@ final class RiggedMatch {
             }
             quiet = 0;
             seen = rev;
+            keepAlive();
             return http.get("/game");
+        }
+    }
+
+    /**
+     * Gives the agent its life back when it is low, so that a game against the AI outlasts the test. Only while the
+     * host waits on the seat, as {@link #hostPuts}.
+     */
+    private void keepAlive() {
+        if (!hostWaitsOnSeat()) {
+            return;
+        }
+        // Not by name, which a test can change. The host's own seat is an AI.
+        final Player seat = lobby.getHostedMatch().getHumanControllers().get(0).getPlayer();
+        if (seat.getLife() <= LOW_LIFE) {
+            seat.setLife(20, null);
         }
     }
 
@@ -363,7 +380,11 @@ final class RiggedMatch {
      * game. Only while {@link #hostWaitsOnSeat} is true: the host's game does not move then.
      */
     void hostPuts(final String player, final String name) {
-        final Player p = hostPlayer(player);
+        put(hostPlayer(player), name);
+    }
+
+    /** As {@link #hostPuts}, for a match that is not a RiggedMatch. */
+    static void put(final Player p, final String name) {
         for (final ZoneType zone : List.of(ZoneType.Library, ZoneType.Hand)) {
             for (final Card c : p.getCardsIn(zone)) {
                 if (name.equals(c.getName())) {
@@ -372,7 +393,7 @@ final class RiggedMatch {
                 }
             }
         }
-        throw new IllegalStateException("no " + name + " in the library or hand of " + player);
+        throw new IllegalStateException("no " + name + " in the library or hand of " + p.getName());
     }
 
     int hostLife(final String player) {
