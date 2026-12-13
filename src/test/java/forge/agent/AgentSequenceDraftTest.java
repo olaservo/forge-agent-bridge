@@ -113,11 +113,35 @@ public class AgentSequenceDraftTest {
 
     @Test(dataProvider = "variants", timeOut = 300_000)
     public void twoSeatsDraft(final SequenceDraft.Variant variant) throws Exception {
+        drafts(variant, SequenceDraft.fromCube(variant, CUBE), false);
+    }
+
+    /** Klassik Kube has up to four copies of a card. Each copy is a card of its own in the deal. */
+    @Test(dataProvider = "variants", timeOut = 300_000)
+    public void twoSeatsDraftACubeWithRepeatedCards(final SequenceDraft.Variant variant) throws Exception {
+        final List<PaperCard> dealt = SequenceDraft.dealt(SequenceDraft.cube(new File(ForgeConstants.DRAFT_DIR), "Klassik Kube").getCardPool().toFlatList());
+        assertEquals(dealt.stream().filter(c -> c.getName().equals("Mishra's Factory")).count(), 4);
+        drafts(variant, SequenceDraft.fromCube(variant, "Klassik Kube"), false);
+    }
+
+    /**
+     * Every pack holds several copies of a card, the seats name the card they pick, and a seat burns copies of
+     * cards it has. A pick takes one copy from the pack, and a burn takes one from the pool.
+     */
+    @Test(dataProvider = "variants", timeOut = 300_000)
+    public void twoSeatsDraftPacksWithCopiesOfACard(final SequenceDraft.Variant variant) throws Exception {
+        final List<PaperCard> cards = new ArrayList<>();
+        for (int i = 0; i < variant.cards(); i++) {
+            cards.add(FModel.getMagicDb().getCommonCards().getCard(i % 3 == 0 ? "Lightning Bolt" : "Grizzly Bears"));
+        }
+        drafts(variant, new SequenceDraft(variant, cards, "two cards"), true);
+    }
+
+    private void drafts(final SequenceDraft.Variant variant, final SequenceDraft draft, final boolean byName) throws Exception {
         final BridgeHttp[] seats = {seat(), seat()};
         openLobby(seats, variant.name());
 
         final String steps = STEPS.get(variant);
-        final SequenceDraft draft = SequenceDraft.fromCube(variant, CUBE);
         assertEquals(draft.getNumRounds(), variant.packs);
         lobby.createEvent(EventFormat.BOOSTER_DRAFT);
         assertTrue(lobby.configureEvent(LimitedPoolType.Custom, draft, 120, 0));
@@ -139,7 +163,7 @@ public class AgentSequenceDraftTest {
                 final int packNumber = pack.get("packNumber").getAsInt();
                 final int packSize = pack.get("packSize").getAsInt();
                 final String card = pack.getAsJsonArray("pack").get(0).getAsJsonObject().get("name").getAsString();
-                final JsonObject answer = seats[i].post("/draft/pick", BridgeHttp.body("card", "0", "at", pack.get("at").getAsString()));
+                final JsonObject answer = seats[i].post("/draft/pick", BridgeHttp.body("card", byName ? card : "0", "at", pack.get("at").getAsString()));
                 assertFalse(answer.has("stale"), "the pick is from the waiting pack: " + answer);
                 sent.add(new Sent(draftSeat[i], packNumber, packSize, card));
                 if (steps.charAt(variant.packSize - packSize) != 'x') {
