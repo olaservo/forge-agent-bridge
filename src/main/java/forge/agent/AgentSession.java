@@ -842,9 +842,6 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
                 return;
             }
             seededForGame = game;
-            if (again) {
-                settledForGame = game;
-            }
             lastYieldOnAt = System.currentTimeMillis();
             try {
                 for (final Map.Entry<FPref, String> e : YIELD_SETTINGS.entrySet()) {
@@ -871,6 +868,9 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
         final Thread sender = actingThread;
         if (want && sender != null && sender != Thread.currentThread()) {
             return; // an action is on its way to the host; the next change will try again
+        }
+        if (again) {
+            settledForGame = game;
         }
         yieldSentForGame = game;
         yieldSent = want;
@@ -913,30 +913,37 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
                     + "and cannot play a land or cast a spell before combat");
         }
         synchronized (actLock) {
-            final Set<PhaseType> ownBefore = gui.ownStops;
-            final Set<PhaseType> opponentBefore = gui.opponentStops;
-            if (own != null) {
-                gui.ownStops = Collections.unmodifiableSet(EnumSet.copyOf(own));
-            }
-            if (opponent != null) {
-                gui.opponentStops = Collections.unmodifiableSet(opponent.isEmpty() ? EnumSet.noneOf(PhaseType.class) : EnumSet.copyOf(opponent));
-            }
-            final GameView gv = gui.getGameView();
-            final PlayerView me = gui.getCurrentPlayer();
-            final IGameController c = gui.getGameController();
-            // Before the seed the host has nothing to change, and the seed carries the new sets.
-            if (gv != null && gv.getPlayers() != null && me != null && c != null && seededForGame == gui.gamesOpened && !gui.gameFinished) {
-                final long seen = revision.get();
-                for (final PlayerView p : gv.getPlayers()) {
-                    final boolean mine = p.getId() == me.getId();
-                    final Set<PhaseType> before = mine ? ownBefore : opponentBefore;
-                    final Set<PhaseType> now = mine ? gui.ownStops : gui.opponentStops;
-                    for (final PhaseType phase : AgentGuiGame.STOPPABLE) {
-                        if (before.contains(phase) != now.contains(phase)) {
-                            c.sendYieldUpdate(new YieldUpdate.SkipPhase(p, phase, !now.contains(phase)));
+            final long seen = revision.get();
+            boolean sent = false;
+            // Not while the seed goes out, which carries the sets as they were when it was made.
+            synchronized (yieldLock) {
+                final Set<PhaseType> ownBefore = gui.ownStops;
+                final Set<PhaseType> opponentBefore = gui.opponentStops;
+                if (own != null) {
+                    gui.ownStops = Collections.unmodifiableSet(EnumSet.copyOf(own));
+                }
+                if (opponent != null) {
+                    gui.opponentStops = Collections.unmodifiableSet(opponent.isEmpty() ? EnumSet.noneOf(PhaseType.class) : EnumSet.copyOf(opponent));
+                }
+                final GameView gv = gui.getGameView();
+                final PlayerView me = gui.getCurrentPlayer();
+                final IGameController c = gui.getGameController();
+                // Before the seed the host has nothing to change, and the seed carries the new sets.
+                if (gv != null && gv.getPlayers() != null && me != null && c != null && seededForGame == gui.gamesOpened && !gui.gameFinished) {
+                    sent = true;
+                    for (final PlayerView p : gv.getPlayers()) {
+                        final boolean mine = p.getId() == me.getId();
+                        final Set<PhaseType> before = mine ? ownBefore : opponentBefore;
+                        final Set<PhaseType> now = mine ? gui.ownStops : gui.opponentStops;
+                        for (final PhaseType phase : AgentGuiGame.STOPPABLE) {
+                            if (before.contains(phase) != now.contains(phase)) {
+                                c.sendYieldUpdate(new YieldUpdate.SkipPhase(p, phase, !now.contains(phase)));
+                            }
                         }
                     }
                 }
+            }
+            if (sent) {
                 settle(seen);
             }
         }

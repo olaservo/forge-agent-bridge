@@ -149,5 +149,6 @@ public class AgentStopsTest {
         };
         match.start(DECK);
         AgentGameTest.waitFor("the host holds the seat's settings", 20_000, match::hostAsksSeatAboutAutoYields);
+        match.finish();
     }
 }
