@@ -24,6 +24,8 @@
         <maven.compiler.release>17</maven.compiler.release>
         <!-- Forge's forge-gui-desktop-<version>-jar-with-dependencies.jar: pass -Dforge.jar=<absolute path> -->
         <forge.jar>${project.basedir}/forge.jar</forge.jar>
+        <!-- The Forge version whose calls to compile for, a folder src/forge-<version>: 2.0.17 or 2.0.16 -->
+        <forge.api>2.0.17</forge.api>
         <!-- The folder that holds Forge's res, used as the working directory for tests: -Dforge.home=<path> -->
         <forge.home>${project.basedir}</forge.home>
         <!-- Where the tests write. Their working directory is forge.home, so a relative path would land there. -->
@@ -51,6 +53,23 @@
     <build>
         <plugins>
             <plugin>
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>build-helper-maven-plugin</artifactId>
+                <version>3.6.1</version>
+                <executions>
+                    <execution>
+                        <goals>
+                            <goal>add-source</goal>
+                        </goals>
+                        <configuration>
+                            <sources>
+                                <source>src/forge-${forge.api}/java</source>
+                            </sources>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+            <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-jar-plugin</artifactId>
                 <version>3.4.2</version>
@@ -69,6 +88,7 @@
                 <configuration>
                     <workingDirectory>${forge.home}</workingDirectory>
                     <systemPropertyVariables>
+                        <forge.api>${forge.api}</forge.api>
                         <agent.fixtures>${agent.fixtures}</agent.fixtures>
                         <agent.soak.dir>${agent.soak.dir}</agent.soak.dir>
                     </systemPropertyVariables>

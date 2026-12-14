@@ -21,9 +21,11 @@ $forgeJar = @(Get-ChildItem -Path $ForgeHome -Filter "forge-gui-desktop-*-jar-wi
 if ($forgeJar.Count -eq 0) { throw "No forge-gui-desktop-<version>-jar-with-dependencies.jar in $ForgeHome." }
 if ($forgeJar.Count -gt 1) { throw "More than one Forge jar in ${ForgeHome}: $($forgeJar.Name -join ', '). Leave the one the bridge jar is built for." }
 $forgeJar = $forgeJar[0]
+# 2.0.17 for both a 2.0.17 snapshot and the release.
+$forgeApi = $forgeJar.Name -replace '^forge-gui-desktop-([0-9.]+[0-9]).*$', '$1'
 if (-not $BridgeJar) {
     $built = @(Get-ChildItem -Path (Join-Path $PSScriptRoot "..\target") -Filter "forge-agent-bridge-*.jar" -ErrorAction SilentlyContinue)
-    if ($built.Count -eq 0) { throw "Set -BridgeJar or FORGE_BRIDGE_JAR to a forge-agent-bridge jar, or build one in the bridge's folder with: mvn -B package `"-Dforge.jar=$($forgeJar.FullName)`"" }
+    if ($built.Count -eq 0) { throw "Set -BridgeJar or FORGE_BRIDGE_JAR to a forge-agent-bridge jar, or build one in the bridge's folder with: mvn -B package -Dforge.api=$forgeApi `"-Dforge.jar=$($forgeJar.FullName)`"" }
     if ($built.Count -gt 1) { throw "More than one bridge jar in target: $($built.Name -join ', '). Name one with -BridgeJar." }
     $BridgeJar = $built[0].FullName
 }

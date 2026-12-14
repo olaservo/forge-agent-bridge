@@ -4,8 +4,12 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import forge.game.GameEntityView;
 import forge.game.GameView;
@@ -14,10 +18,14 @@ import forge.game.player.DelayedReveal;
 import forge.game.player.PlayerView;
 import forge.game.spellability.SpellAbilityView;
 import forge.gamemodes.match.Selection;
+import forge.gamemodes.match.input.Input;
+import forge.gamemodes.match.input.InputAttack;
+import forge.gamemodes.match.input.InputBase;
+import forge.gamemodes.match.input.InputPassPriority;
 import forge.gamemodes.net.server.RemoteClient;
-import forge.gamemodes.net.server.RemoteClientGuiGame;
 import forge.gui.interfaces.IGuiGame;
 import forge.localinstance.skin.FSkinProp;
+import forge.player.PlayerControllerHuman;
 import forge.trackable.TrackableCollection;
 import forge.util.FSerializableFunction;
 import forge.util.ITriggerEvent;
@@ -30,7 +38,7 @@ import forge.util.ITriggerEvent;
  * <p>The host calls it from its game thread, its GUI thread and pool threads, and an HTTP thread reads it.
  * Each kept value is an immutable copy in a volatile field, filtered for the seat when the call arrives.
  */
-final class CopilotGui extends RemoteClientGuiGame {
+final class CopilotGui extends HostGuiGame {
 
     private final AtomicLong revision = new AtomicLong();
     private final AtomicLong promptCount = new AtomicLong();
@@ -38,6 +46,10 @@ final class CopilotGui extends RemoteClientGuiGame {
     private volatile String prompt = "";
     private volatile String promptCard;
     private volatile boolean waiting;
+    /** The InputAttack method that is about to show the last prompt a second time, or null. See {@link #shownAgain}. */
+    private volatile String shownFirst;
+    /** Forge's input that showed the last prompt. */
+    private volatile Input shownInput;
     private volatile Map<String, Object> buttons = buttons("OK", "Cancel", false, false);
     private volatile Map<String, Object> selection = Map.of();
     private volatile Map<String, Object> dialog;
@@ -113,13 +125,45 @@ final class CopilotGui extends RemoteClientGuiGame {
         super.openView(myPlayers);
     }
 
+    /**
+     * True when Forge shows the prompt that is up a second time for one thing the seat did. The seat's client counts
+     * such a prompt once ({@link AgentGuiGame}), and so does the copilot. Forge puts up an input again when it has just
+     * replaced another (InputProxy), and InputAttack shows its prompt twice when it starts, for the Alpha Strike button
+     * and for a click on a planeswalker or battle to attack. The client counts every priority prompt.
+     */
+    private boolean shownAgain(final PlayerView player, final String text, final String cardName) {
+        final Set<String> calls = StackWalker.getInstance().walk(frames -> frames
+                .filter(f -> f.getClassName().equals(InputAttack.class.getName()) || f.getClassName().equals(InputBase.class.getName()))
+                .map(StackWalker.StackFrame::getMethodName).collect(Collectors.toSet()));
+        final Input input = getGameController(player) instanceof PlayerControllerHuman c ? c.getInputProxy().getInput() : null;
+        final boolean sameInput = input != null && input == shownInput;
+        shownInput = input;
+        final boolean second;
+        if (calls.contains("showMessageInitial")) {
+            shownFirst = null;
+            second = sameInput && !(input instanceof InputPassPriority);
+        } else {
+            // The first showing comes from a method these two call, and the second from themselves.
+            final String cause = Stream.of("onCancel", "onCardSelected").filter(calls::contains).findFirst().orElse(null);
+            final boolean first = cause != null && calls.contains("onCancel".equals(cause) ? "alphaStrike" : "setCurrentDefender");
+            second = cause != null && !first && cause.equals(shownFirst);
+            shownFirst = first ? cause : null;
+        }
+        return second && !waiting && Boolean.TRUE.equals(buttons.get("okEnabled")) && text.equals(prompt) && Objects.equals(cardName, promptCard);
+    }
+
     @Override
     public void showPromptMessage(final PlayerView playerView, final String message, final CardView card) {
         keep(() -> {
-            prompt = message == null ? "" : message;
-            promptCard = CopilotView.name(card, viewer);
+            final String text = message == null ? "" : message;
+            final String name = CopilotView.name(card, viewer);
+            final boolean again = shownAgain(playerView, text, name);
+            prompt = text;
+            promptCard = name;
             waiting = false;
-            promptCount.incrementAndGet();
+            if (!again) {
+                promptCount.incrementAndGet();
+            }
         });
         super.showPromptMessage(playerView, message, card);
     }
@@ -250,8 +294,8 @@ final class CopilotGui extends RemoteClientGuiGame {
     }
 
     @Override
-    public List<CardView> manipulateCardList(final String title, final Iterable<CardView> cards, final Iterable<CardView> manipulable, final boolean toTop, final boolean toBottom, final boolean toAnywhere) {
+    List<CardView> arrange(final String title, final Iterable<CardView> manipulable, final Supplier<List<CardView>> call) {
         // "cards" is the whole zone in order and so is the answer. The seat is shown the manipulable ones.
-        return ask("manipulateCardList", title, manipulable, 0, -1, false, () -> super.manipulateCardList(title, cards, manipulable, toTop, toBottom, toAnywhere));
+        return ask("manipulateCardList", title, manipulable, 0, -1, false, call);
     }
 }

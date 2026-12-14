@@ -19,6 +19,7 @@ import forge.deck.DeckgenUtil;
 import forge.deck.io.DeckSerializer;
 import forge.game.ability.AbilityKey;
 import forge.game.card.Card;
+import forge.game.phase.PhaseType;
 import forge.game.player.Player;
 import forge.game.zone.ZoneType;
 import forge.gamemodes.match.HostedMatch;
@@ -45,6 +46,9 @@ final class RiggedMatch {
 
     static final String ME = "AgentBot";
     static final String HOST = "HostAI";
+    private static final int LOW_LIFE = 10;
+    /** True when the tests run on Forge 2.0.16, for what a later Forge does in another way. */
+    static final boolean FORGE_2_0_16 = "2.0.16".equals(System.getProperty("forge.api"));
 
     ServerGameLobby lobby;
     int hostPort;
@@ -155,7 +159,24 @@ final class RiggedMatch {
             }
             quiet = 0;
             seen = rev;
+            keepAlive();
             return http.get("/game");
+        }
+    }
+
+    /**
+     * Gives the agent its life back when it is low, so that a game against the AI outlasts the test. Only while the
+     * host waits on the seat, as {@link #hostPuts}.
+     */
+    private void keepAlive() {
+        // In the opponent's end step the bridge can press OK itself, and the host's game would move on meanwhile.
+        if (!hostWaitsOnSeat() || lobby.getHostedMatch().getGame().getPhaseHandler().is(PhaseType.END_OF_TURN)) {
+            return;
+        }
+        // Not by name, which a test can change. The host's own seat is an AI.
+        final Player seat = lobby.getHostedMatch().getHumanControllers().get(0).getPlayer();
+        if (seat.getLife() <= LOW_LIFE) {
+            seat.setLife(20, null);
         }
     }
 
@@ -363,7 +384,11 @@ final class RiggedMatch {
      * game. Only while {@link #hostWaitsOnSeat} is true: the host's game does not move then.
      */
     void hostPuts(final String player, final String name) {
-        final Player p = hostPlayer(player);
+        put(hostPlayer(player), name);
+    }
+
+    /** As {@link #hostPuts}, for a match that is not a RiggedMatch. */
+    static void put(final Player p, final String name) {
         for (final ZoneType zone : List.of(ZoneType.Library, ZoneType.Hand)) {
             for (final Card c : p.getCardsIn(zone)) {
                 if (name.equals(c.getName())) {
@@ -372,7 +397,7 @@ final class RiggedMatch {
                 }
             }
         }
-        throw new IllegalStateException("no " + name + " in the library or hand of " + player);
+        throw new IllegalStateException("no " + name + " in the library or hand of " + p.getName());
     }
 
     int hostLife(final String player) {

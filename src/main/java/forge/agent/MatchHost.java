@@ -237,6 +237,11 @@ public final class MatchHost {
             System.err.println("[match-host] " + e.getMessage());
             System.exit(2);
             return;
+        } catch (final Exception e) {
+            // Forge throws the BindException of a port in use undeclared, and its threads would keep the process alive.
+            System.err.println("[match-host] could not start on port " + port + ": " + e);
+            System.exit(1);
+            return;
         }
         host.copilot = Copilot.fromArgs(args);
         if (host.copilot != null) {
@@ -487,7 +492,7 @@ public final class MatchHost {
         }
         final int pod = event.pod != 0 ? event.pod : Math.max(draft.getPodSize(), seats);
         draft.setPodSize(pod);
-        draft.setDoublePick(NetworkEvent.defaultPicksFor(draft, pod));
+        draft.setDoublePick(ForgeDraft.defaultPicks(draft, pod));
         return draft;
     }
 
@@ -510,15 +515,15 @@ public final class MatchHost {
             return AgentSession.EVENT_NOTICE + "a two-player draft on a web page, from the cube " + event.answers.get(0) + ". " + event.rulesLine() + start;
         }
         if (e.getDraft() == null) {
-            return "This lobby hosts a sealed event, " + e.getProductDescription() + "." + start;
+            return AgentSession.EVENT_NOTICE + "a sealed event, " + e.getProductDescription() + "." + start;
         }
         final String clock = e.getPickTimerSeconds() > 0 ? " Each pick has " + e.getPickTimerSeconds() + " seconds." : " Picks have no clock.";
         if (e.getDraft() instanceof SequenceDraft sequence) {
-            return "This lobby hosts a two-player draft from the cube " + sequence.cube() + ". " + event.rulesLine() + clock + start;
+            return AgentSession.EVENT_NOTICE + "a two-player draft from the cube " + sequence.cube() + ". " + event.rulesLine() + clock + start;
         }
         final int pod = e.getDraft().getPodSize();
         final int drafters = pod - seats;
-        return "This lobby hosts a booster draft, " + e.getProductDescription() + ", in a pod of " + pod + "."
+        return AgentSession.EVENT_NOTICE + "a booster draft, " + e.getProductDescription() + ", in a pod of " + pod + "."
                 + (drafters > 0 ? " Forge's AI drafts in " + drafters + " seat" + (drafters == 1 ? "" : "s") + " and does not play afterwards." : "")
                 + clock
                 + start;
@@ -1096,10 +1101,6 @@ public final class MatchHost {
     }
 
     /**
-     * Tells each player who joins, in chat, which slots Forge's AI plays and with which deck, and what the
-     * event is while it has not started.
-     */
-    /**
      * Sends every client the lobby with the event as it is now. Forge copies the event into the lobby it sends only
      * when the lobby changes (ServerGameLobby.updateView), so a client reads the phase the event had at the last
      * change: LOBBY_GATHER through a whole draft.
@@ -1110,6 +1111,10 @@ public final class MatchHost {
         server.updateLobbyState();
     }
 
+    /**
+     * Tells each player who joins, in chat, which slots Forge's AI plays and with which deck, and what the event is
+     * until it is over. A player who joins during it is also sent the lobby.
+     */
     private void tellJoiners() {
         for (int i = 0; (ai > 0 || event != null) && i < lobby.getNumberOfSlots(); i++) {
             final RemoteClient client = server.getClientBySlotIndex(i);

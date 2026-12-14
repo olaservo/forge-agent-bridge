@@ -34,6 +34,9 @@ public class AgentYieldTest {
             "17 Forest",
             "23 " + VISIONARY);
 
+    /** With more cards than this the seat is asked to discard as its turn ends, so no stage starts then. */
+    private static final int MAX_HAND = 7;
+
     private RiggedMatch match;
     /** Priority prompts the seat was asked, as "turn owner phase stack". */
     private final List<String> asks = new ArrayList<>();
@@ -73,7 +76,8 @@ public class AgentYieldTest {
             }
             final boolean landDone = me != null
                     && (RiggedMatch.card(me, "hand", "Forest") == null || count(me, "battlefield", "Forest") > forestsAtTurnStart);
-            final boolean myMain = mine && "MAIN1".equals(RiggedMatch.str(g.get("phase"))) && asked(g) && stack(g).isEmpty() && landDone;
+            final boolean myMain = mine && "MAIN1".equals(RiggedMatch.str(g.get("phase"))) && asked(g) && stack(g).isEmpty() && landDone
+                    && me.get("handSize").getAsInt() <= MAX_HAND;
             final JsonObject visionary = me == null ? null : RiggedMatch.card(me, "hand", VISIONARY);
             final boolean canCast = myMain && visionary != null && RiggedMatch.untapped(me, "Forest") >= 2 && turn > stageTurn;
 
@@ -199,13 +203,19 @@ public class AgentYieldTest {
         final int onBattlefield = count(RiggedMatch.me(g), "battlefield", VISIONARY);
         final int hand = RiggedMatch.me(g).get("handSize").getAsInt();
         act("selectCard", id, "pay", "auto", "endTurn", true);
-        nothingAskedUntilTheHostsTurn(turn);
-        g = match.http.get("/game");
+        g = nothingAskedUntilTheHostsTurn(turn);
+        // The host's turn can be over before it is read. Then the seat has drawn for its own next turn.
+        final boolean ownNextTurn = g.get("turn").getAsInt() > turn + 1;
+        if (ownNextTurn) {
+            AgentGameTest.waitFor("the seat is asked in its next turn", 15_000, () -> asked(match.http.get("/game")));
+            g = match.http.get("/game");
+        }
         assertEquals(count(RiggedMatch.me(g), "battlefield", VISIONARY), onBattlefield + 1, "the spell resolved: " + g);
-        assertEquals(RiggedMatch.me(g).get("handSize").getAsInt(), hand, "and its trigger drew a card for the one cast: " + g);
+        assertEquals(RiggedMatch.me(g).get("handSize").getAsInt(), hand + (ownNextTurn ? 1 : 0), "and its trigger drew a card for the one cast: " + g);
     }
 
-    private void nothingAskedUntilTheHostsTurn(final int turn) throws Exception {
+    /** Returns the first state read after the turn. */
+    private JsonObject nothingAskedUntilTheHostsTurn(final int turn) throws Exception {
         final long deadline = System.currentTimeMillis() + 30_000;
         while (true) {
             final JsonObject g = match.next();
@@ -213,7 +223,7 @@ public class AgentYieldTest {
             final boolean sameTurn = g.get("turn").getAsInt() == turn;
             assertFalse(sameTurn && answerable(g), "nothing is asked for the rest of the turn: " + g);
             if (!sameTurn) {
-                return;
+                return g;
             }
         }
     }
