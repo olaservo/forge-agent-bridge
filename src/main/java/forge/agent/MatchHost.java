@@ -300,6 +300,7 @@ public final class MatchHost {
         }
         System.out.println("MATCH_HOST_READY port=" + port + " games=" + games + (ai > 0 ? " ai=" + ai : "")
                 + (event == null ? "" : " event=" + event.formatName())
+                + (tables > 0 ? " tables=" + tables : "")
                 + (host.table == null ? "" : " table=" + host.table.port())
                 + (host.copilot == null ? "" : host.copilot.readyLine()));
         System.out.flush();
