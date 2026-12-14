@@ -1,7 +1,11 @@
 package forge.agent;
 
+import java.io.BufferedReader;
 import java.io.IOException;
+import java.lang.management.ManagementFactory;
+import java.net.ServerSocket;
 import java.net.SocketAddress;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -10,6 +14,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentSkipListMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import forge.ai.AiProfileUtil;
 import forge.card.CardEdition;
@@ -61,10 +67,11 @@ import forge.util.NameGenerator;
  * ends. A match is one game, or the best of three or five with {@code --games}. With {@code --ai} the
  * last slots are played by Forge's AI. With {@code --draft} or {@code --sealed} it first runs that event for
  * the seats, as Forge's desktop host does from its Limited lobby, and the matches are played with the decks
- * built from its pools. Run it like {@link AgentMain}, from the folder that holds Forge's {@code res}:
+ * built from its pools, two players at a time. {@code --tables N} then opens N more lobbies for two, each a host
+ * of its own on the next port, which {@code --event-id} tells whose decks it takes. Run it like {@link AgentMain}, from the folder that holds Forge's {@code res}:
  * {@code java -cp <this jar><path separator><forge jar> forge.agent.MatchHost [--port N] [--seats N] [--games N] [--ai N] [--ai-deck <file or name>]... [--limited]
  * [--draft | --sealed] [--set CODE | --cube NAME | --pool TYPE] [--choose TEXT]... [--variant NAME] [--pod N] [--timer SECONDS] [--grace SECONDS]
- * [--copilot <seat name>] [--copilot-port N] [--exit-with-parent]}.
+ * [--tables N] [--event-id ID] [--copilot <seat name>] [--copilot-port N] [--exit-with-parent]}.
  */
 public final class MatchHost {
 
@@ -72,6 +79,8 @@ public final class MatchHost {
     private static final long START_DELAY_MILLIS = 3000;
     /** The most slots a Forge lobby holds (GameLobby.MAX_PLAYERS). */
     private static final int MAX_SEATS = 8;
+    /** How far after this host's port the ones of its {@code --tables} begin, clear of a bridge's default and {@link #tablePort}. */
+    private static final int FIRST_TABLE = 10;
     /** How the line begins that sends a player the address of the draft's page. */
     static final String TABLE_LINK = "Draft in a web browser at this address. It is for your seat only: ";
 
@@ -83,6 +92,15 @@ public final class MatchHost {
     private final List<String> aiDecks;
     /** The draft or sealed event that comes before the matches, or null. */
     private final HostEvent event;
+    /** How many lobbies for two to open when the event is over. */
+    int tables;
+    /** The event whose decks a match here takes: this host's own once it is over, or the one of {@code --event-id}. */
+    volatile String deckEvent;
+    /** The tables that are open, by number, and the port of each. */
+    final Map<Integer, Integer> openTables = new ConcurrentSkipListMap<>();
+    private final List<Process> tableHosts = new CopyOnWriteArrayList<>();
+    /** How many players were told that a match is for two, or 0. */
+    private int toldTooMany;
     private final FServerManager server = FServerManager.getInstance();
     private final Map<Integer, Deck> refused = new HashMap<>();
     /** The connection in each slot that has been told of the event and the AI seats, by the address it comes from. */
@@ -172,12 +190,28 @@ public final class MatchHost {
         return null;
     }
 
+    /** Why these tables cannot be hosted, or null. */
+    static String tablesProblem(final int tables, final String eventId, final boolean event) {
+        if (tables < 0 || tables > MAX_SEATS / 2) {
+            return "--tables takes 0 to " + MAX_SEATS / 2 + ", got " + tables;
+        }
+        if (tables > 0 && !event) {
+            return "--tables goes with --draft or --sealed";
+        }
+        if (eventId != null && event) {
+            return "--event-id is for a lobby that plays the decks of an event held elsewhere, so it does not go with --draft or --sealed";
+        }
+        return null;
+    }
+
     public static void main(final String[] args) throws Exception {
         int port = 36743;
         int seats = 2;
         boolean limited = false;
         int games = 1;
         int ai = 0;
+        int tables = 0;
+        String eventId = null;
         final List<String> aiDecks = new ArrayList<>();
         for (int i = 0; i < args.length; i++) {
             if ("--limited".equals(args[i])) {
@@ -192,6 +226,11 @@ public final class MatchHost {
                 ai = Integer.parseInt(args[++i]);
             } else if ("--ai-deck".equals(args[i]) && i + 1 < args.length) {
                 aiDecks.add(args[++i]);
+            } else if ("--tables".equals(args[i]) && i + 1 < args.length) {
+                tables = Integer.parseInt(args[++i]);
+            } else if ("--event-id".equals(args[i]) && i + 1 < args.length) {
+                eventId = args[++i];
+                limited = true;
             } else if (ParentWatch.FLAG.equals(args[i])) {
                 ParentWatch.exitWithParent("[match-host]");
             }
@@ -215,6 +254,9 @@ public final class MatchHost {
         if (aiProblem == null && event != null) {
             aiProblem = event.seatsProblem(seats, ai);
         }
+        if (aiProblem == null) {
+            aiProblem = tablesProblem(tables, eventId, event != null);
+        }
         if (aiProblem != null) {
             System.err.println("[match-host] " + aiProblem);
             System.exit(2);
@@ -230,6 +272,8 @@ public final class MatchHost {
         FModel.getNetPreferences().setPref(FNetPref.UPnP, "NEVER");
 
         final MatchHost host = new MatchHost(port, seats, limited, games, ai, aiDecks, event);
+        host.tables = tables;
+        host.deckEvent = eventId;
         final ServerGameLobby lobby;
         try {
             lobby = host.open();
@@ -356,6 +400,10 @@ public final class MatchHost {
                     + ", AI profile " + (slot.getAiProfile() == null ? profile : slot.getAiProfile()));
         }
         lobby.setLimitedMode(limited);
+        if (deckEvent != null) {
+            // Forge's desktop lists an event's decks in a Limited lobby only when the lobby names the event.
+            lobby.selectEventForMatch(deckEvent, true);
+        }
         if (event != null) {
             try {
                 withOwnPreferences(this::configureEvent);
@@ -776,6 +824,10 @@ public final class MatchHost {
             // Before the pools go out, as before a match.
             copilot.install();
         }
+        for (int i = 1, next = port + FIRST_TABLE; i <= tables; i++, next++) {
+            next = freePort(next);
+            openMatchTable(i, next, e.getEventId());
+        }
         final Map<Integer, Deck> aiDecks = new HashMap<>();
         if (event.table != null) {
             while (!stopped && !seatTable(e)) {
@@ -902,11 +954,93 @@ public final class MatchHost {
                 log("slot " + i + ", Forge AI " + slot.getName() + ", built a deck of " + deck.getMain().countAll() + " cards");
             }
         }
+        deckEvent = e.getEventId();
         eventOver = true;
         // The desktop host does this when its own pool arrives. It tells the seats which event the match is for.
         lobby.selectEventForMatch(e.getEventId(), true);
-        say("The " + what + " is over and each player has a pool. Build a deck of at least 40 cards from it and ready up. "
-                + "A match starts when every player still in this lobby is ready, so leave the lobby to play somewhere else.");
+        say("The " + what + " is over and each player has a pool. Build a deck of at least 40 cards from it. "
+                + (tableHosts.stream().anyMatch(Process::isAlive) ? "Matches are for two players, at tables whose addresses come in this chat. "
+                : "Ready up to play here. A match is for two players and starts when every player still in this lobby is ready, "
+                + "so leave the lobby to play somewhere else."));
+        openTables.forEach(this::sayTable);
+    }
+
+    /**
+     * Starts a host for two players with the decks of this event. It is a process
+     * of its own, because Forge has one server and one lobby to a process, and it ends with this one. It starts with
+     * the event, because it takes most of a minute to load the cards, and the players hear of it when the event is over.
+     */
+    private void openMatchTable(final int number, final int tablePort, final String eventId) {
+        final List<String> command = new ArrayList<>();
+        command.add(Path.of(System.getProperty("java.home"), "bin", "java").toString());
+        for (final String arg : ManagementFactory.getRuntimeMXBean().getInputArguments()) {
+            if (arg.startsWith("-X") || arg.startsWith("-D")) {
+                command.add(arg);
+            }
+        }
+        command.addAll(List.of("-cp", System.getProperty("java.class.path"), MatchHost.class.getName(), "--port", String.valueOf(tablePort),
+                "--seats", "2", "--games", String.valueOf(games), "--event-id", eventId, ParentWatch.FLAG));
+        final Process process;
+        try {
+            process = new ProcessBuilder(command).redirectErrorStream(true).start();
+        } catch (final IOException e) {
+            say("Table " + number + " could not be opened: " + e.getMessage());
+            return;
+        }
+        tableHosts.add(process);
+        if (stopped) {
+            process.destroy();
+            return;
+        }
+        final Thread reader = new Thread(() -> {
+            try (BufferedReader lines = process.inputReader()) {
+                for (String line = lines.readLine(); line != null; line = lines.readLine()) {
+                    // To stderr, so that what starts this host finds one ready line on stdout.
+                    System.err.println("[table " + number + "] " + line);
+                    if (line.startsWith("MATCH_HOST_READY")) {
+                        openTables.put(number, tablePort);
+                        if (eventOver) {
+                            sayTable(number, tablePort);
+                        }
+                    }
+                }
+            } catch (final IOException e) {
+                log("table " + number + ": " + e);
+            }
+            openTables.remove(number);
+            if (!stopped) {
+                say("Table " + number + " has closed.");
+            }
+        }, "MatchHost-Table-" + number);
+        reader.setDaemon(true);
+        reader.start();
+    }
+
+    /** The first port from this one on that nothing listens on. */
+    private static int freePort(final int from) {
+        for (int p = from; p < 65_535; p++) {
+            try (ServerSocket socket = new ServerSocket(p)) {
+                return p;
+            } catch (final IOException e) {
+                log("port " + p + " is in use");
+            }
+        }
+        return from;
+    }
+
+    /** Tells each player in the lobby where a table is, with this machine's address as that player reaches it. */
+    private void sayTable(final int number, final int tablePort) {
+        for (int i = 0; i < lobby.getNumberOfSlots(); i++) {
+            final RemoteClient client = server.getClientBySlotIndex(i);
+            if (client != null && client.getRemoteAddress() != null) {
+                server.sendToSlot(i, new MessageEvent(tableLine(number, tablePort, client.getRemoteAddress())));
+            }
+        }
+    }
+
+    private static String tableLine(final int number, final int port, final SocketAddress player) {
+        return "Table " + number + " is open at " + DraftTable.addressFor(player) + " port " + port
+                + ". To play there, build your deck, leave this lobby and join that address.";
     }
 
     /**
@@ -1070,6 +1204,9 @@ public final class MatchHost {
         if (draftHost != null) {
             draftHost.shutdown();
         }
+        for (final Process p : tableHosts) {
+            p.destroy();
+        }
         server.setDraftHandler(null);
         server.stopServer();
         releaseDialogs();
@@ -1085,15 +1222,15 @@ public final class MatchHost {
     /**
      * True when every slot holds a ready player with a deck the lobby accepts. Forge asks about a deck that
      * breaks the rules in a dialog, so such a deck is refused in chat here and never reaches that check.
-     * After an event a slot a player has left does not count, and two seats with a player among them are
-     * enough: Forge starts a match between the slots that are taken (GameLobby.startGame). A player's deck
+     * After an event a slot a player has left does not count, and the match is between two seats with a player
+     * among them ({@link #onlyTwo}): Forge starts a match between the slots that are taken (GameLobby.startGame). A player's deck
      * then has to carry the event's id, as the pool Forge sent does and a deck built from it keeps. That is
      * what Forge's desktop lobby lists for an event (VLobby.updateEventDeckList). The cards are not checked.
      */
     private boolean seatsReady() {
         final DeckFormat format = format();
         final boolean enforce = FModel.getPreferences().getPrefBoolean(FPref.ENFORCE_DECK_LEGALITY);
-        final String eventTag = eventOver ? "eventId:" + lobby.getCurrentEvent().getEventId() : null;
+        final String eventTag = deckEvent == null ? null : "eventId:" + deckEvent;
         boolean ready = true;
         int taken = 0;
         int players = 0;
@@ -1119,7 +1256,7 @@ public final class MatchHost {
                 continue;
             }
             if (deck == null) {
-                if (eventOver && deckless.add(i)) {
+                if (eventTag != null && deckless.add(i)) {
                     say(slot.getName() + " is ready with no deck. Choose the deck built from the pool.");
                 }
                 ready = false;
@@ -1140,7 +1277,39 @@ public final class MatchHost {
                 ready = false;
             }
         }
-        return ready && taken >= 2 && players >= 1;
+        return ready && taken >= 2 && players >= 1 && (!eventOver || onlyTwo(players, taken));
+    }
+
+    /**
+     * Whether the match after an event is between two, with every player in the lobby ready. Forge puts everyone in
+     * the lobby in one game. AI seats make room first. More than two players are told to leave it to two of them.
+     */
+    private boolean onlyTwo(final int players, final int taken) {
+        if (players > 2) {
+            if (toldTooMany != players) {
+                toldTooMany = players;
+                say(players + " players are ready here, and a match is for two. It starts when the others have left this lobby"
+                        + (openTables.isEmpty() ? "." : " for the tables."));
+            }
+            return false;
+        }
+        toldTooMany = 0;
+        for (int i = lobby.getNumberOfSlots() - 1, extra = taken - 2; i >= 0 && extra > 0; i--) {
+            final LobbySlot slot = lobby.getSlot(i);
+            if (slot.getType() == LobbySlotType.AI) {
+                log("slot " + i + ", Forge AI " + slot.getName() + ", leaves: a match is for two");
+                slot.setType(LobbySlotType.OPEN);
+                slot.setName("");
+                slot.setIsReady(false);
+                slot.setDeck(null);
+                slot.setDeckName(null);
+                extra--;
+            }
+        }
+        if (taken > 2) {
+            server.updateLobbyState();
+        }
+        return true;
     }
 
     /**
@@ -1159,7 +1328,8 @@ public final class MatchHost {
      * until it is over. A player who joins during it is also sent the lobby.
      */
     private void tellJoiners() {
-        for (int i = 0; (ai > 0 || event != null) && i < lobby.getNumberOfSlots(); i++) {
+        for (int i = 0; (ai > 0 || deckEvent != null || event != null) && i < lobby.getNumberOfSlots(); i++) {
+            final int slotIndex = i;
             final RemoteClient client = server.getClientBySlotIndex(i);
             final SocketAddress from = client == null ? null : client.getRemoteAddress();
             if (lobby.getSlot(i).getType() != LobbySlotType.REMOTE) {
@@ -1177,6 +1347,10 @@ public final class MatchHost {
                 } else if (event != null) {
                     server.sendToSlot(i, new MessageEvent("The " + event.formatName() + AgentSession.EVENT_OVER + "A match here takes a deck built from "
                             + "its pool. Ready with yours, or leave the lobby if you were not in the event: the match waits for every player in it."));
+                    openTables.forEach((number, tablePort) -> server.sendToSlot(slotIndex, new MessageEvent(tableLine(number, tablePort, from))));
+                } else if (deckEvent != null) {
+                    server.sendToSlot(i, new MessageEvent("This table is for two players from the draft. Choose the deck you built from your pool and ready up. "
+                            + "The match starts when both are ready."));
                 }
                 if (event != null) {
                     // Forge gives a drafter's seat to a new client under its name and sends it the pack, but not

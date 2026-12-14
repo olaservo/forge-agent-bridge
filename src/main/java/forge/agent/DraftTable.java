@@ -122,7 +122,7 @@ final class DraftTable {
     }
 
     /** This machine's address on the way to the player. Connecting a datagram socket picks the route and sends nothing. */
-    private static String addressFor(final SocketAddress player) {
+    static String addressFor(final SocketAddress player) {
         if (player instanceof InetSocketAddress remote && remote.getAddress() != null) {
             try (DatagramSocket socket = new DatagramSocket()) {
                 socket.connect(remote);

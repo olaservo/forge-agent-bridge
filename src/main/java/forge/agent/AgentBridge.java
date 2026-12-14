@@ -319,9 +319,11 @@ public final class AgentBridge {
 
     /** The deck of that name in network-events or constructed, or null. */
     static Deck savedDeck(final String name) {
-        for (final Deck d : FModel.getDecks().getNetworkEventDecks()) {
-            if (d.getName().equalsIgnoreCase(name)) {
-                return d;
+        synchronized (AgentSession.EVENT_DECKS) {
+            for (final Deck d : FModel.getDecks().getNetworkEventDecks()) {
+                if (d.getName().equalsIgnoreCase(name)) {
+                    return d;
+                }
             }
         }
         for (final Deck d : FModel.getDecks().getConstructed()) {

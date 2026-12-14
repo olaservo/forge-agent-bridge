@@ -548,7 +548,7 @@ public class AgentDraftTableTest {
     @Test(timeOut = 300_000)
     public void aSeatDraftsThroughItsBridge() throws Exception {
         host(TableDraft.Format.SOLOMON, 120);
-        final List<BridgeHttp> seats = List.of(sit("FirstBot"), sit("SecondBot"));
+        final List<BridgeHttp> seats = List.of(sit("ThirdBot"), sit("FourthBot"));
         for (final BridgeHttp seat : seats) {
             AgentGameTest.waitFor("the bridge reads the table", 20_000, () -> seat.get("/status").has("table") && !seat.get("/status").getAsJsonObject("table").get("variant").isJsonNull());
             assertFalse(seat.get("/status").getAsJsonObject("table").get("started").getAsBoolean());
@@ -597,7 +597,7 @@ public class AgentDraftTableTest {
     @Test(timeOut = 120_000)
     public void aSeatBuysThroughItsBridge() throws Exception {
         host(TableDraft.Format.TWISTED, 120);
-        final List<BridgeHttp> seats = List.of(sit("FirstBot"), sit("SecondBot"));
+        final List<BridgeHttp> seats = List.of(sit("FifthBot"), sit("SixthBot"));
         for (final BridgeHttp seat : seats) {
             ready(seat);
         }
@@ -632,8 +632,8 @@ public class AgentDraftTableTest {
     @Test(timeOut = 300_000)
     public void aPlayerWhoDropsDuringTheDraftComesBackToThePool() throws Exception {
         host(TableDraft.Format.GRID, 120);
-        final BridgeHttp a = sit("FirstBot");
-        final BridgeHttp b = sit("SecondBot");
+        final BridgeHttp a = sit("SeventhBot");
+        final BridgeHttp b = sit("EighthBot");
         final List<Page> pages = List.of(pageOf(a), pageOf(b));
         ready(a);
         ready(b);
@@ -643,7 +643,7 @@ public class AgentDraftTableTest {
         draft(pages, 32);
         AgentGameTest.waitFor("the host waits with the pools", 10_000, () -> chat(b).contains("The last card is drafted"));
         assertFalse(b.get("/draft/pool").get("poolReceived").getAsBoolean());
-        final BridgeHttp back = sit("FirstBot");
+        final BridgeHttp back = sit("SeventhBot");
         assertEquals(pageOf(back), pages.get(0), "the page's address is sent again and is the same");
         for (final BridgeHttp seat : List.of(back, b)) {
             AgentGameTest.waitFor("the pool arrives", 20_000, () -> seat.get("/draft/pool").get("poolReceived").getAsBoolean());
@@ -710,6 +710,7 @@ public class AgentDraftTableTest {
         loop.start();
     }
 
+    /** Each test has names of its own. Forge can take a name the test before used for that player coming back. */
     private BridgeHttp sit(final String name) throws Exception {
         final AgentBridge bridge = new AgentBridge();
         bridge.start(0);
