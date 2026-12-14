@@ -20,8 +20,8 @@ import com.google.gson.JsonObject;
 import forge.game.zone.ZoneType;
 
 /**
- * Surveil of two or more cards asks which cards go to the graveyard, and the seat may choose any
- * number of them. The deck is 20 Island and 20 Curate (surveil 2, then draw). The agent casts one,
+ * Surveil of two or more cards asks which cards go to the graveyard, and from Forge 2.0.17 which stay on top.
+ * The seat may choose any number of them. The deck is 20 Island and 20 Curate (surveil 2, then draw). The agent casts one,
  * sends the first card to the graveyard and keeps the second. The test then reads the host's own
  * game: the first card is in the graveyard and the second was drawn.
  */
@@ -66,7 +66,7 @@ public class AgentSurveilTest {
             match.http.record("GET /game#order", g);
             final JsonArray options = d.getAsJsonArray("options");
             assertEquals(options.size(), 2, "surveil 2 shows two cards: " + d);
-            assertTrue(d.get("prompt").getAsString().contains("graveyard"), "it asks what goes to the graveyard: " + d);
+            assertTrue(d.get("prompt").getAsString().contains("graveyard"), "it names the graveyard: " + d);
             assertEquals(d.get("min").getAsInt(), 0, "none has to go: " + d);
             assertEquals(d.get("max").getAsInt(), 2, "both may go: " + d);
             for (final JsonElement o : options) {
@@ -75,7 +75,8 @@ public class AgentSurveilTest {
                 looked.add(Integer.parseInt(m.group(1)));
             }
             final JsonArray choices = new JsonArray();
-            choices.add(0); // the first card goes to the graveyard; the second stays on top
+            // the first card goes to the graveyard; the second stays on top
+            choices.add(RiggedMatch.FORGE_2_0_16 ? 0 : 1);
             match.http.post("/game/decide", BridgeHttp.body("id", d.get("id").getAsInt(), "choices", choices));
         }
 

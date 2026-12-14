@@ -47,6 +47,8 @@ final class RiggedMatch {
     static final String ME = "AgentBot";
     static final String HOST = "HostAI";
     private static final int LOW_LIFE = 10;
+    /** True when the tests run on Forge 2.0.16, for what a later Forge does in another way. */
+    static final boolean FORGE_2_0_16 = "2.0.16".equals(System.getProperty("forge.api"));
 
     ServerGameLobby lobby;
     int hostPort;
