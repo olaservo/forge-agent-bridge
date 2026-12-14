@@ -29,6 +29,9 @@ jobs:
           distribution: temurin
           java-version: 21
           cache: maven
+          cache-dependency-path: |
+            pom.xml
+            .github/maven-cache-version
       - name: Choose the Forge build
         id: version
         env:
@@ -68,15 +71,15 @@ jobs:
           echo "FORGE_HOME=$(dirname "$jar")" >> "$GITHUB_ENV"
       - name: Build
         run: mvn -B package -Dforge.api="$FORGE_API" -Dforge.jar="$FORGE_JAR"
-      # Hosts drafts and matches in-process, about 25 minutes in all, so each job takes every fourth test class. Not on
-      # every push.
+      # Hosts drafts and matches in-process, about 25 minutes in all, so each job takes every fourth test class. A push
+      # to main runs one quick class: pull requests start from the Maven cache saved there, and it needs the test runner.
       - name: Test
-        if: github.event_name != 'push'
         env:
           PART: ${{ matrix.part }}
         run: |
           set -euo pipefail
           tests=$(find src/test/java -name '*Test.java' -printf '%f\n' | sort | awk -v part="$PART" 'NR % 4 == part % 4 { sub(/\.java$/, ""); print }' | paste -sd, -)
+          [ "$GITHUB_EVENT_NAME" != push ] || tests=SnapshotsManaTest
           echo "$tests"
           mvn -B test -DskipTests=false -Dtest="$tests" -Dforge.api="$FORGE_API" -Dforge.jar="$FORGE_JAR" -Dforge.home="$FORGE_HOME"
       - uses: actions/upload-artifact@v7
