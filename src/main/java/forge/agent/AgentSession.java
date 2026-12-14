@@ -1,6 +1,7 @@
 package forge.agent;
 
 import java.io.File;
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -29,11 +30,14 @@ import forge.game.phase.PhaseType;
 import forge.game.player.PlayerView;
 import forge.game.spellability.StackItemView;
 import forge.gamemodes.match.GameLobby.GameLobbyData;
+import forge.gamemodes.net.NetworkEventView;
 import forge.gamemodes.match.NextGameDecision;
 import forge.gamemodes.match.Selection;
 import forge.gamemodes.match.YieldUpdate;
 import forge.gamemodes.net.ChatMessage;
 import forge.gamemodes.net.client.ClientGameLobby;
+import forge.gamemodes.net.EventFormat;
+import forge.gamemodes.net.EventPhase;
 import forge.gamemodes.net.client.FGameClient;
 import forge.gamemodes.net.event.DraftPickEvent;
 import forge.gamemodes.net.event.HeartbeatEvent;
@@ -76,6 +80,23 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
     private ScheduledExecutorService heartbeat;
 
     private volatile GameLobbyData lobbyData;
+    /** How MatchHost's line about its event begins. */
+    static final String EVENT_NOTICE = "This lobby hosts ";
+    /** That line, as the host of this connection sent it, or null. */
+    private volatile String eventNotice;
+    /** The event the listed picks were made in. Guarded by draftLock. */
+    String draftEventId;
+    /**
+     * The event during whose draft the connection broke. By the event and not a flag, so that the pack the host
+     * sends again when the seat is back, which can be its first, does not take the mark away. Guarded by {@code draftLock}.
+     */
+    private String awayInEvent;
+    /**
+     * The booster draft the lobby had set up when the connection broke with no sign yet that it had begun. Forge's
+     * draft host answers a seat that comes back during a draft with a line of its own, which makes this the event
+     * the seat was away in. Guarded by {@code draftLock}.
+     */
+    private String awayIfDrafting;
     private volatile int mySlot = -1;
 
     /** A chat line. {@code from} is the player who said it, or null for a line from the host itself. */
@@ -268,6 +289,18 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
         port = port0;
         name = name0;
         closeReason = null;
+        eventNotice = null;
+        synchronized (draftLock) {
+            // A new client knows nothing of a draft this one was in. A seat it takes back can be sent a pack before
+            // the lobby says which event it is, and the picks then listed would pass for picks of that draft. A
+            // pool stays: its deck can still be built for a match in a lobby the seat comes back to.
+            if (draft.pool() == null) {
+                startEvent();
+                awayInEvent = null;
+                awayIfDrafting = null;
+                draft = DraftState.NONE;
+            }
+        }
         final FGameClient c = new FGameClient(name0, gui, host0, port0);
         c.addLobbyListener(this);
         c.setDraftHandler(this);
@@ -374,7 +407,52 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
     @Override
     public void message(final String source, final String message, final ChatMessage.MessageType type) {
         chat.add(new ChatLine(source, message));
+        // MatchHost's line to a player who joins a lobby with an event. From the host, so it names no player.
+        if (source == null && message != null && message.startsWith(EVENT_NOTICE)) {
+            eventNotice = message;
+        }
+        // Forge's draft host, to every seat, when one is back (BoosterDraftHost.addBroadcastReconnect). Only the line
+        // about this seat is the answer: another seat can come back while this one is still asking.
+        if (source == null && message != null && message.startsWith(seatName() + " reconnected ") && message.endsWith("picking live again.")) {
+            synchronized (draftLock) {
+                if (awayIfDrafting != null) {
+                    awayInEvent = awayIfDrafting;
+                    awayIfDrafting = null;
+                }
+            }
+            backInTheDraft();
+        }
         changed();
+    }
+
+    /** This seat's name as the host has it in the lobby, which can differ from the name asked for. */
+    private String seatName() {
+        final int slot = mySlot;
+        try {
+            return slot >= 0 && lobby.getSlot(slot) != null ? lobby.getSlot(slot).getName() : name;
+        } catch (final RuntimeException e) {
+            return name;
+        }
+    }
+
+    /**
+     * Ends the reconnect of Forge's client in a draft. The client ends one when the host sends the game's view
+     * (GameClientHandler), which a host in a draft does not send. So in Forge 2.0.16 the client asks for its seat
+     * again 5 s after the host gave it back, is refused, and loses the seat. The host's word that the seat is back,
+     * or a pack, is the answer the client waits for.
+     */
+    private void backInTheDraft() {
+        final FGameClient c = client;
+        if (c == null || c.getReconnectState() != FGameClient.ReconnectState.RECONNECTING) {
+            return;
+        }
+        try {
+            final Method resumed = FGameClient.class.getDeclaredMethod("onResumeResponseReceived");
+            resumed.setAccessible(true);
+            resumed.invoke(c);
+        } catch (final ReflectiveOperationException | RuntimeException e) {
+            System.err.println("[agent] could not end the reconnect in the draft: " + e);
+        }
     }
 
     @Override
@@ -394,7 +472,37 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
 
     /** Forge's client tells its lobby listeners nothing when it stops trying to reconnect. */
     private void reconnectStateChanged(final FGameClient.ReconnectState state) {
-        if (state == FGameClient.ReconnectState.FAILED) {
+        if (state == FGameClient.ReconnectState.RECONNECTING) {
+            // While the seat is away Forge can pick for it, and the client is not told. The pack is the seat's to
+            // pick from again when the host sends it again (BoosterDraftHost.onSeatReconnected).
+            final FGameClient c = client;
+            // A draft the lobby says is on, so that a seat that has had no pack of it yet is marked too. MatchHost
+            // sends the lobby when the draft starts. Forge 2.0.16 does not, and a client of its own host still
+            // reads LOBBY_GATHER in a draft. There a seat with no pack yet is marked when the draft host says it is back.
+            final GameLobbyData data = lobbyData;
+            final NetworkEventView view = data == null ? null : data.getEventView();
+            final String booster = view != null && view.getFormat() == EventFormat.BOOSTER_DRAFT ? view.getEventId() : null;
+            final String drafting = booster != null && view.getPhase() == EventPhase.DRAFTING ? booster : null;
+            final String away;
+            synchronized (draftLock) {
+                // Forge's client can report a retry after a pack has ended the reconnect, when its 5 s watch ran
+                // out as the pack came (FGameClient.scheduleNextOrFail). That pack waits for its pick.
+                if (c == null || c.getReconnectState() != FGameClient.ReconnectState.RECONNECTING) {
+                    return;
+                }
+                away = draft.pool() != null && (drafting == null || drafting.equals(draft.poolEventId())) ? null
+                        : drafting != null ? drafting : draft.packNumber() > 0 ? draftEventId : null;
+                draft = draft.picked();
+                if (away != null) {
+                    awayInEvent = away;
+                }
+                // The draft can have begun with the lobby that says so still on its way here.
+                awayIfDrafting = away == null && booster != null && !booster.equals(draft.poolEventId()) ? booster : null;
+            }
+            if (away != null) {
+                changed();
+            }
+        } else if (state == FGameClient.ReconnectState.FAILED) {
             lost("the host could not be reached again");
         } else if (state == FGameClient.ReconnectState.SEAT_LOST) {
             lost("the host no longer holds this seat");
@@ -449,10 +557,18 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
 
     @Override
     public void draftPackArrived(final int seat, final List<PaperCard> pack, final int packNo, final int pickNo, final int timer) {
+        backInTheDraft();
         synchronized (draftLock) {
             // The first pack of a draft: what is listed belongs to an event before it, also one the host ended without pools.
-            if (draft.pool() != null || (packNo == 1 && pickNo == 0)) {
+            // In a two-player draft a seat's first pack can come after the other seat has picked from it, so the
+            // lobby's event id tells a new draft too, when it differs from one known before. A pack can come
+            // before the lobby has shown its event, and the first id seen is then of the picks already listed.
+            final String eventId = lobbyEventId();
+            if (draft.pool() != null || (packNo == 1 && pickNo == 0) || (eventId != null && draftEventId != null && !eventId.equals(draftEventId))) {
                 startEvent();
+            }
+            if (eventId != null) {
+                draftEventId = eventId;
             }
             // The host's notice that the seat has picked comes before the seat's next pack. One lost with the connection is not waited for.
             autoPickEcho = false;
@@ -481,8 +597,13 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
 
     @Override
     public void draftAutoPicked(final int seat, final PaperCard card, final int packNo, final int pickInPack) {
-        autoPicks.add(card.getName() + " (pack " + packNo + " pick " + pickInPack + ")");
         synchronized (draftLock) {
+            // Forge 2.0.16 counts the pick from the seat's picks in the whole draft (BoosterDraftHost.addNotifyAutoPick),
+            // which is its place in the pack only when every pack goes round the pod. The pack the seat holds says
+            // where the pick was made, and the notice comes before the seat's next pack. That holds also when the
+            // seat has sent a pick of its own that the clock beat.
+            final boolean held = draft.packNumber() > 0;
+            autoPicks.add(card.getName() + " (pack " + (held ? draft.packNumber() : packNo) + " pick " + (held ? draft.pickNumber() : pickInPack) + ")");
             picks.add(card.getName());
             autoPickEcho = true;
             draft = draft.picked();
@@ -500,19 +621,31 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
             path = "not saved: " + e;
         }
         synchronized (draftLock) {
-            if (draft.pool() != null) {
-                // A second pool with no pack in between is a sealed event after an earlier event.
+            if (draft.pool() != null || (draftEventId != null && !draftEventId.equals(eventId))) {
+                // A second pool with no pack in between is a sealed event after an earlier event. So is a pool of
+                // another event than the picks listed, after a draft the host ended without pools.
                 startEvent();
             }
             draft = draft.poolReceived(deck, eventId, path);
+            draftEventId = eventId;
         }
+        // The host's line said no deck is needed to ready. With the pool here the match takes a deck built from it.
+        eventNotice = null;
         // The deck in the slot, if any, was for an earlier match.
         lobbyDeck = null;
         changed();
     }
 
+    /** The id of the event the lobby shows, or null when it shows none. */
+    private String lobbyEventId() {
+        final GameLobbyData data = lobbyData;
+        final NetworkEventView view = data == null ? null : data.getEventView();
+        return view == null ? null : view.getEventId();
+    }
+
     /** Forgets the picks of the event before this one. */
     private void startEvent() {
+        draftEventId = null;
         picks.clear();
         autoPicks.clear();
         sentPick = null;
@@ -1284,11 +1417,28 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
     }
 
     Map<String, Object> lobbySnapshot() {
-        return Snapshots.lobby(lobbyData, lobby, mySlot, lobbyDeck);
+        final Map<String, Object> m = Snapshots.lobby(lobbyData, lobby, mySlot, lobbyDeck);
+        final String notice = eventNotice;
+        if (notice != null && m.get("event") instanceof Map<?, ?> event) {
+            // Chat keeps its last lines only, and lines of a lobby the seat has left.
+            @SuppressWarnings("unchecked")
+            final Map<String, Object> em = (Map<String, Object>) event;
+            em.put("notice", notice);
+        }
+        return m;
     }
 
     Map<String, Object> draftSnapshot(final boolean withCards) {
-        return Snapshots.draft(draft, picks, autoPicks, withCards);
+        // Under the lock a new draft takes to start, so the pack and the picks are of the event named.
+        synchronized (draftLock) {
+            final Map<String, Object> m = Snapshots.draft(draft, picks, autoPicks, withCards);
+            // The event the listed picks were made in, so a reader can tell one draft from the next.
+            m.put("eventId", draftEventId);
+            // Forge tells a seat nothing of the cards it picked for it while it was gone, also not when it is back.
+            // By the lobby's event too: a seat that left before its first pack has no draft of its own yet.
+            m.put("awayDuringDraft", awayInEvent != null && (awayInEvent.equals(draftEventId) || awayInEvent.equals(lobbyEventId())));
+            return m;
+        }
     }
 
     Map<String, Object> poolSnapshot() {

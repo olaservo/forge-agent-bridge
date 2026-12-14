@@ -157,7 +157,7 @@ final class DialogScript {
     }
 
     /** The choices that contain the answer, or the first few. */
-    private static String listed(final List<String> labels, final String answer) {
+    static String listed(final List<String> labels, final String answer) {
         final List<String> near = new ArrayList<>();
         if (answer != null) {
             for (final String label : labels) {

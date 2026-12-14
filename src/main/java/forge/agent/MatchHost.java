@@ -1,5 +1,6 @@
 package forge.agent;
 
+import java.net.SocketAddress;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -60,7 +61,7 @@ import forge.util.NameGenerator;
  * the seats, as Forge's desktop host does from its Limited lobby, and the matches are played with the decks
  * built from its pools. Run it like {@link AgentMain}, from the folder that holds Forge's {@code res}:
  * {@code java -cp <this jar><path separator><forge jar> forge.agent.MatchHost [--port N] [--seats N] [--games N] [--ai N] [--ai-deck <file or name>]... [--limited]
- * [--draft | --sealed] [--set CODE | --cube NAME | --pool TYPE] [--choose TEXT]... [--pod N] [--timer SECONDS] [--grace SECONDS]
+ * [--draft | --sealed] [--set CODE | --cube NAME | --pool TYPE] [--choose TEXT]... [--variant NAME] [--pod N] [--timer SECONDS] [--grace SECONDS]
  * [--copilot <seat name>] [--copilot-port N] [--exit-with-parent]}.
  */
 public final class MatchHost {
@@ -80,7 +81,8 @@ public final class MatchHost {
     private final HostEvent event;
     private final FServerManager server = FServerManager.getInstance();
     private final Map<Integer, Deck> refused = new HashMap<>();
-    private final Set<Integer> told = new HashSet<>();
+    /** The connection in each slot that has been told of the event and the AI seats, by the address it comes from. */
+    private final Map<Integer, SocketAddress> told = new HashMap<>();
     private final Set<Integer> deckless = new HashSet<>();
     /** Slots that read as a player's with no client connected, and at how many looks in a row. */
     private final Map<Integer, Integer> absent = new HashMap<>();
@@ -97,6 +99,8 @@ public final class MatchHost {
     private volatile boolean lastPickSent;
     private ServerGameLobby lobby;
     private volatile boolean stopped;
+    /** True once Forge has started the draft or opened the sealed pools. */
+    private volatile boolean eventStarted;
     /** True once the event's pools are with the seats. From then on a match is between the seats still in the lobby. */
     private volatile boolean eventOver;
     private DialogScript script;
@@ -128,8 +132,8 @@ public final class MatchHost {
         if (problem != null) {
             throw new IllegalArgumentException(problem);
         }
-        if (event != null && event.pod != 0 && event.pod < seats) {
-            throw new IllegalArgumentException("--pod " + event.pod + " is smaller than the " + seats + " seats");
+        if (event != null && event.seatsProblem(seats) != null) {
+            throw new IllegalArgumentException(event.seatsProblem(seats));
         }
         this.port = port;
         this.seats = seats;
@@ -202,8 +206,8 @@ public final class MatchHost {
             System.exit(2);
         }
         String aiProblem = aiProblem(seats, limited, ai, aiDecks.size(), event != null);
-        if (aiProblem == null && event != null && event.pod != 0 && event.pod < seats) {
-            aiProblem = "--pod " + event.pod + " is smaller than the " + seats + " seats";
+        if (aiProblem == null && event != null) {
+            aiProblem = event.seatsProblem(seats);
         }
         if (aiProblem != null) {
             System.err.println("[match-host] " + aiProblem);
@@ -410,6 +414,10 @@ public final class MatchHost {
                     + ". It set up " + lobby.getCurrentEvent().getProductDescription() + ".");
         }
         script.setUpDone();
+        if (lobby.getCurrentEvent().getDraft() instanceof SequenceDraft sequence) {
+            // What a seat and a Forge client read as the product, and how either tells the draft from a booster draft.
+            lobby.getCurrentEvent().setProductDescription(sequence.description());
+        }
     }
 
     /**
@@ -443,6 +451,10 @@ public final class MatchHost {
 
     /** The draft with its product, pod size and pick rule, before any seat is in it. */
     private BoosterDraft buildDraft() {
+        if (event.variant != null) {
+            // Dealt from the cube here, with two seats and its own rule for who picks.
+            return SequenceDraft.fromCube(event.variant, event.answers.get(0));
+        }
         final BoosterDraft draft = BoosterDraft.createDraftForNetwork(event.poolType());
         if (draft == null) {
             throw new IllegalArgumentException("Forge could not set up the draft. " + script.problem());
@@ -462,21 +474,27 @@ public final class MatchHost {
         final NetworkEvent e = lobby.getCurrentEvent();
         return "MATCH_HOST_EVENT format=" + event.formatName() + " id=" + e.getEventId()
                 + (e.getDraft() == null ? "" : " pod=" + e.getDraft().getPodSize() + " timer=" + e.getPickTimerSeconds())
+                + (event.variant == null ? "" : " variant=" + event.variant.option())
                 + " product=" + e.getProductDescription();
     }
 
     /** What the event is, for a player who joins. */
     private String eventNotice() {
         final NetworkEvent e = lobby.getCurrentEvent();
-        final String start = " It starts when " + (seats - ai) + " player" + (seats - ai == 1 ? " has" : "s have") + " joined and readied. No deck is needed to ready.";
+        final String start = eventStarted ? " It is under way."
+                : " It starts when " + (seats - ai) + " player" + (seats - ai == 1 ? " has" : "s have") + " joined and readied. No deck is needed to ready.";
         if (e.getDraft() == null) {
-            return "This lobby hosts a sealed event, " + e.getProductDescription() + "." + start;
+            return AgentSession.EVENT_NOTICE + "a sealed event, " + e.getProductDescription() + "." + start;
+        }
+        final String clock = e.getPickTimerSeconds() > 0 ? " Each pick has " + e.getPickTimerSeconds() + " seconds." : " Picks have no clock.";
+        if (e.getDraft() instanceof SequenceDraft sequence) {
+            return AgentSession.EVENT_NOTICE + "a two-player draft from the cube " + sequence.cube() + ". " + sequence.variant().rules() + clock + start;
         }
         final int pod = e.getDraft().getPodSize();
         final int drafters = pod - seats;
-        return "This lobby hosts a booster draft, " + e.getProductDescription() + ", in a pod of " + pod + "."
+        return AgentSession.EVENT_NOTICE + "a booster draft, " + e.getProductDescription() + ", in a pod of " + pod + "."
                 + (drafters > 0 ? " Forge's AI drafts in " + drafters + " seat" + (drafters == 1 ? "" : "s") + " and does not play afterwards." : "")
-                + (e.getPickTimerSeconds() > 0 ? " Each pick has " + e.getPickTimerSeconds() + " seconds." : " Picks have no clock.")
+                + clock
                 + start;
     }
 
@@ -703,6 +721,8 @@ public final class MatchHost {
             }
             say("Every seat is ready. The " + what + " starts in " + START_DELAY_MILLIS / 1000 + " seconds.");
             Thread.sleep(START_DELAY_MILLIS);
+            // A player who took a seat during the wait starts the event too, and is told what it is first.
+            tellJoiners();
             if (stopped || (everySlotTaken() && lobby.findFirstUnreadySlot() == null)) {
                 break;
             }
@@ -746,12 +766,17 @@ public final class MatchHost {
             if (lobby.startDraftEvent() == null) {
                 throw new IllegalStateException("Forge did not start the draft. " + script.problem());
             }
+            eventStarted = true;
+            // So that each seat's client reads that the draft is on, also a seat with no pack yet.
+            sendLobby();
             final StringBuilder seating = new StringBuilder();
             for (final EventParticipant p : e.getParticipants()) {
                 seating.append(' ').append(p.getSeatIndex()).append('=').append(p.getName());
             }
             log("draft started, seats:" + seating);
             while (!stopped && !lobby.getDraftHost().isFinished()) {
+                // A player who comes back in a new client is told what the event is again.
+                tellJoiners();
                 // A player who leaves while Forge starts the draft, before it is in the phase DRAFTING, has
                 // the slot opened and the draft is not told (FServerManager.channelInactive). The draft would
                 // wait for that seat's pick, also when another player has taken the slot since, who was not
@@ -802,6 +827,7 @@ public final class MatchHost {
             }
         } else {
             lobby.startSealedEvent();
+            eventStarted = true;
             unreadyPlayers();
             // Forge sends a sealed pool to each player and none to an AI slot, so an AI slot's pool is opened here.
             final SealedCardPoolGenerator generator = e.getSealedGenerator();
@@ -971,16 +997,36 @@ public final class MatchHost {
     }
 
     /**
-     * Tells each player who joins, in chat, which slots Forge's AI plays and with which deck, and what the
-     * event is while it has not started.
+     * Sends every client the lobby with the event as it is now. Forge copies the event into the lobby it sends only
+     * when the lobby changes (ServerGameLobby.updateView), so a client reads the phase the event had at the last
+     * change: LOBBY_GATHER through a whole draft.
+     */
+    private void sendLobby() {
+        final NetworkEvent e = lobby.getCurrentEvent();
+        lobby.getData().setEventView(e == null ? null : e.toView());
+        server.updateLobbyState();
+    }
+
+    /**
+     * Tells each player who joins, in chat, which slots Forge's AI plays and with which deck, and what the event is
+     * until it is over. A player who joins during it is also sent the lobby.
      */
     private void tellJoiners() {
         for (int i = 0; (ai > 0 || event != null) && i < lobby.getNumberOfSlots(); i++) {
+            final RemoteClient client = server.getClientBySlotIndex(i);
+            final SocketAddress from = client == null ? null : client.getRemoteAddress();
             if (lobby.getSlot(i).getType() != LobbySlotType.REMOTE) {
                 told.remove(i);
-            } else if (server.getClientBySlotIndex(i) != null && told.add(i)) {
+            } else if (from != null && !from.equals(told.put(i, from))) {
+                // By connection and not by slot or client: a player can take the slot another left between two
+                // looks at it, and Forge keeps the client of a drafter who comes back and gives it the new channel.
                 // A slot reads REMOTE a moment before Forge maps its client to it, and until then a message
                 // for the slot reaches nobody.
+                if (eventStarted && !eventOver) {
+                    // Forge gives a drafter's seat to a new client under its name and sends it the pack, but not
+                    // the lobby, without which the client does not know it is seated.
+                    sendLobby();
+                }
                 if (event != null && !eventOver) {
                     server.sendToSlot(i, new MessageEvent(eventNotice()));
                 } else if (event != null) {
