@@ -48,6 +48,7 @@ public class AgentSequenceDraftTest {
 
     /** A cube that ships with Forge, with more cards than any of the drafts takes. */
     private static final String CUBE = "Cube Tutor 720";
+    private static final String REPEATS = "Bun Magic Cube";
     private FServerManager server;
     private ServerGameLobby lobby;
     private final List<AgentBridge> bridges = new ArrayList<>();
@@ -115,12 +116,12 @@ public class AgentSequenceDraftTest {
         drafts(variant, SequenceDraft.fromCube(variant, CUBE), false);
     }
 
-    /** Klassik Kube has up to four copies of a card. Each copy is a card of its own in the deal. */
+    /** This cube has up to three copies of a card. Each copy is a card of its own in the deal. */
     @Test(dataProvider = "variants", timeOut = 300_000)
     public void twoSeatsDraftACubeWithRepeatedCards(final SequenceDraft.Variant variant) throws Exception {
-        final List<PaperCard> dealt = SequenceDraft.dealt(SequenceDraft.cube(new File(ForgeConstants.DRAFT_DIR), "Klassik Kube").getCardPool().toFlatList());
-        assertEquals(dealt.stream().filter(c -> c.getName().equals("Mishra's Factory")).count(), 4);
-        drafts(variant, SequenceDraft.fromCube(variant, "Klassik Kube"), false);
+        final List<PaperCard> dealt = SequenceDraft.dealt(SequenceDraft.cube(new File(ForgeConstants.DRAFT_DIR), REPEATS).getCardPool().toFlatList());
+        assertEquals(dealt.stream().filter(c -> c.getName().equals("Hallowed Fountain")).count(), 3);
+        drafts(variant, SequenceDraft.fromCube(variant, REPEATS), false);
     }
 
     /**
