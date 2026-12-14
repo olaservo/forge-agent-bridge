@@ -116,6 +116,8 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
     /** Replaced under {@code draftLock}: draft events arrive on the network thread and a pick on an HTTP thread. */
     private volatile DraftState draft = DraftState.NONE;
     private final Object draftLock = new Object();
+    /** Held around Forge's network event decks, which a bridge reads and writes from more than one thread. */
+    static final Object EVENT_DECKS = new Object();
     /** The deck last sent to the host for our slot. The host does not send a seat's deck back. */
     private volatile Deck lobbyDeck;
     final List<String> picks = new CopyOnWriteArrayList<>();
@@ -701,15 +703,24 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
         changed();
     }
 
+    /**
+     * Saves a deck with Forge's network event decks and returns its path, or why it was not saved. Forge keeps them
+     * in a plain TreeMap. Two threads adding at once can leave it with a loop that every later use runs round forever.
+     */
+    private static String saveEventDeck(final Deck deck) {
+        try {
+            synchronized (EVENT_DECKS) {
+                FModel.getDecks().getNetworkEventDecks().add(deck);
+            }
+            return new File(ForgeConstants.DECK_NET_EVENT_DIR, deck.getName() + ".dck").getAbsolutePath();
+        } catch (final RuntimeException e) {
+            return "not saved: " + e;
+        }
+    }
+
     @Override
     public void receiveEventPool(final String eventId, final Deck deck) {
-        String path;
-        try {
-            FModel.getDecks().getNetworkEventDecks().add(deck);
-            path = new File(ForgeConstants.DECK_NET_EVENT_DIR, deck.getName() + ".dck").getAbsolutePath();
-        } catch (final RuntimeException e) {
-            path = "not saved: " + e;
-        }
+        final String path = saveEventDeck(deck);
         synchronized (draftLock) {
             if (draft.pool() != null || (draftEventId != null && !draftEventId.equals(eventId))) {
                 // A second pool with no pack in between is a sealed event after an earlier event. So is a pool of
@@ -793,13 +804,7 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
             deck.getOrCreate(DeckSection.Sideboard).addAllFlat(left);
         }
         setDeck(deck);
-        String path;
-        try {
-            FModel.getDecks().getNetworkEventDecks().add(deck);
-            path = new File(ForgeConstants.DECK_NET_EVENT_DIR, deck.getName() + ".dck").getAbsolutePath();
-        } catch (final RuntimeException e) {
-            path = "not saved: " + e;
-        }
+        final String path = saveEventDeck(deck);
         final Map<String, Object> out = new LinkedHashMap<>();
         out.put("deck", deck.getName());
         out.put("size", deck.getMain().countAll());

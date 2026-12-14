@@ -6,10 +6,13 @@ import static org.testng.Assert.assertNotNull;
 import static org.testng.Assert.assertNull;
 import static org.testng.Assert.assertTrue;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.testng.annotations.AfterClass;
@@ -300,6 +303,50 @@ public class AgentDraftTest {
         } finally {
             FModel.getDecks().getNetworkEventDecks().delete(pool.getName());
         }
+    }
+
+    /** Both seats of these tests save a pool in one process. Without a lock the store of decks can end up with a loop. */
+    @Test
+    public void poolsSavedAtOnceAreAllKept() throws Exception {
+        final int rounds = 400;
+        final CyclicBarrier together = new CyclicBarrier(2);
+        final List<Thread> savers = new ArrayList<>();
+        for (int n = 0; n < 2; n++) {
+            final int seat = n;
+            final AgentSession session = new AgentSession();
+            final Thread saver = new Thread(() -> {
+                try {
+                    for (int i = 0; i < rounds; i++) {
+                        together.await(10, TimeUnit.SECONDS);
+                        session.receiveEventPool("at once", new Deck(atOnce(i, seat)));
+                    }
+                } catch (final Exception e) {
+                    // The count below finds what was not saved.
+                }
+            });
+            saver.setDaemon(true);
+            saver.start();
+            savers.add(saver);
+        }
+        for (final Thread saver : savers) {
+            saver.join(60_000);
+            assertFalse(saver.isAlive(), "a pool is still being saved");
+        }
+        final List<String> missing = new ArrayList<>();
+        for (int i = 0; i < rounds; i++) {
+            for (int seat = 0; seat < 2; seat++) {
+                if (FModel.getDecks().getNetworkEventDecks().contains(atOnce(i, seat))) {
+                    FModel.getDecks().getNetworkEventDecks().delete(atOnce(i, seat));
+                } else {
+                    missing.add(atOnce(i, seat));
+                }
+            }
+        }
+        assertEquals(missing, List.of());
+    }
+
+    private static String atOnce(final int round, final int seat) {
+        return "Agent test pool " + round + " of seat " + seat;
     }
 
     private static GameLobbyData lobbyOf(final String eventId) {
