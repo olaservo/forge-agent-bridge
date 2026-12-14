@@ -79,6 +79,8 @@ public final class MatchHost {
     private static final long START_DELAY_MILLIS = 3000;
     /** The most slots a Forge lobby holds (GameLobby.MAX_PLAYERS). */
     private static final int MAX_SEATS = 8;
+    /** How far after this host's port the ones of its {@code --tables} begin, clear of a bridge's default and {@link #tablePort}. */
+    private static final int FIRST_TABLE = 10;
     /** How the line begins that sends a player the address of the draft's page. */
     static final String TABLE_LINK = "Draft in a web browser at this address. It is for your seat only: ";
 
@@ -822,9 +824,9 @@ public final class MatchHost {
             // Before the pools go out, as before a match.
             copilot.install();
         }
-        for (int i = 1, next = port + 1; i <= tables; i++, next++) {
+        for (int i = 1, next = port + FIRST_TABLE; i <= tables; i++, next++) {
             next = freePort(next);
-            openTable(i, next, e.getEventId());
+            openMatchTable(i, next, e.getEventId());
         }
         final Map<Integer, Deck> aiDecks = new HashMap<>();
         if (event.table != null) {
@@ -968,7 +970,7 @@ public final class MatchHost {
      * of its own, because Forge has one server and one lobby to a process, and it ends with this one. It starts with
      * the event, because it takes most of a minute to load the cards, and the players hear of it when the event is over.
      */
-    private void openTable(final int number, final int tablePort, final String eventId) {
+    private void openMatchTable(final int number, final int tablePort, final String eventId) {
         final List<String> command = new ArrayList<>();
         command.add(Path.of(System.getProperty("java.home"), "bin", "java").toString());
         for (final String arg : ManagementFactory.getRuntimeMXBean().getInputArguments()) {
