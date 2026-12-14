@@ -155,6 +155,8 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
 
     /** The game for which the host was sent the seat's stops. */
     private volatile int seededForGame;
+    /** The game whose settings were sent with a prompt up. Read and written under {@code yieldLock}. */
+    private int settledForGame;
     /**
      * Yield settings the bridge relies on, sent after the stops. The seed carries this machine's Forge
      * preferences for them, and without a seed the host uses its own.
@@ -827,7 +829,10 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
             endedTurn = -1;
             turnSeen = -1;
         }
-        if (game != seededForGame) {
+        // For the first game of a match the host opens the seat's view before it takes anything from the seat, and
+        // drops what comes sooner (GameLobby.startGame). So the settings go out again with the first prompt.
+        final boolean again = gui.prompted && game != settledForGame;
+        if (again || game != seededForGame) {
             final Thread acting = actingThread;
             if (acting != null && acting != Thread.currentThread()) {
                 return; // an action is on its way to the host; the next change will try again
@@ -846,7 +851,7 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
                 System.err.println("[agent] could not send the yield settings: " + e);
             }
         }
-        if (game != highlightsSentForGame) {
+        if (again || game != highlightsSentForGame) {
             highlightsSentForGame = game;
             highlightsSentAt = System.currentTimeMillis();
             try {
@@ -857,12 +862,15 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
             }
         }
         final boolean want = wantAutoPass(game == yieldSentForGame && yieldSent);
-        if (!force && game == yieldSentForGame && want == yieldSent) {
+        if (!force && !again && game == yieldSentForGame && want == yieldSent) {
             return;
         }
         final Thread sender = actingThread;
         if (want && sender != null && sender != Thread.currentThread()) {
             return; // an action is on its way to the host; the next change will try again
+        }
+        if (again) {
+            settledForGame = game;
         }
         yieldSentForGame = game;
         yieldSent = want;
@@ -905,30 +913,37 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
                     + "and cannot play a land or cast a spell before combat");
         }
         synchronized (actLock) {
-            final Set<PhaseType> ownBefore = gui.ownStops;
-            final Set<PhaseType> opponentBefore = gui.opponentStops;
-            if (own != null) {
-                gui.ownStops = Collections.unmodifiableSet(EnumSet.copyOf(own));
-            }
-            if (opponent != null) {
-                gui.opponentStops = Collections.unmodifiableSet(opponent.isEmpty() ? EnumSet.noneOf(PhaseType.class) : EnumSet.copyOf(opponent));
-            }
-            final GameView gv = gui.getGameView();
-            final PlayerView me = gui.getCurrentPlayer();
-            final IGameController c = gui.getGameController();
-            // Before the seed the host has nothing to change, and the seed carries the new sets.
-            if (gv != null && gv.getPlayers() != null && me != null && c != null && seededForGame == gui.gamesOpened && !gui.gameFinished) {
-                final long seen = revision.get();
-                for (final PlayerView p : gv.getPlayers()) {
-                    final boolean mine = p.getId() == me.getId();
-                    final Set<PhaseType> before = mine ? ownBefore : opponentBefore;
-                    final Set<PhaseType> now = mine ? gui.ownStops : gui.opponentStops;
-                    for (final PhaseType phase : AgentGuiGame.STOPPABLE) {
-                        if (before.contains(phase) != now.contains(phase)) {
-                            c.sendYieldUpdate(new YieldUpdate.SkipPhase(p, phase, !now.contains(phase)));
+            final long seen = revision.get();
+            boolean sent = false;
+            // Not while the seed goes out, which carries the sets as they were when it was made.
+            synchronized (yieldLock) {
+                final Set<PhaseType> ownBefore = gui.ownStops;
+                final Set<PhaseType> opponentBefore = gui.opponentStops;
+                if (own != null) {
+                    gui.ownStops = Collections.unmodifiableSet(EnumSet.copyOf(own));
+                }
+                if (opponent != null) {
+                    gui.opponentStops = Collections.unmodifiableSet(opponent.isEmpty() ? EnumSet.noneOf(PhaseType.class) : EnumSet.copyOf(opponent));
+                }
+                final GameView gv = gui.getGameView();
+                final PlayerView me = gui.getCurrentPlayer();
+                final IGameController c = gui.getGameController();
+                // Before the seed the host has nothing to change, and the seed carries the new sets.
+                if (gv != null && gv.getPlayers() != null && me != null && c != null && seededForGame == gui.gamesOpened && !gui.gameFinished) {
+                    sent = true;
+                    for (final PlayerView p : gv.getPlayers()) {
+                        final boolean mine = p.getId() == me.getId();
+                        final Set<PhaseType> before = mine ? ownBefore : opponentBefore;
+                        final Set<PhaseType> now = mine ? gui.ownStops : gui.opponentStops;
+                        for (final PhaseType phase : AgentGuiGame.STOPPABLE) {
+                            if (before.contains(phase) != now.contains(phase)) {
+                                c.sendYieldUpdate(new YieldUpdate.SkipPhase(p, phase, !now.contains(phase)));
+                            }
                         }
                     }
                 }
+            }
+            if (sent) {
                 settle(seen);
             }
         }
