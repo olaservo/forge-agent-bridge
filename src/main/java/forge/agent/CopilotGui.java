@@ -9,6 +9,7 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import forge.game.GameEntityView;
 import forge.game.GameView;
@@ -17,11 +18,15 @@ import forge.game.player.DelayedReveal;
 import forge.game.player.PlayerView;
 import forge.game.spellability.SpellAbilityView;
 import forge.gamemodes.match.Selection;
+import forge.gamemodes.match.input.Input;
 import forge.gamemodes.match.input.InputAttack;
+import forge.gamemodes.match.input.InputBase;
+import forge.gamemodes.match.input.InputPassPriority;
 import forge.gamemodes.net.server.RemoteClient;
 import forge.gamemodes.net.server.RemoteClientGuiGame;
 import forge.gui.interfaces.IGuiGame;
 import forge.localinstance.skin.FSkinProp;
+import forge.player.PlayerControllerHuman;
 import forge.trackable.TrackableCollection;
 import forge.util.FSerializableFunction;
 import forge.util.ITriggerEvent;
@@ -42,8 +47,10 @@ final class CopilotGui extends RemoteClientGuiGame {
     private volatile String prompt = "";
     private volatile String promptCard;
     private volatile boolean waiting;
-    /** True when the last prompt came from InputAttack.alphaStrike, for the Alpha Strike button. */
-    private volatile boolean strikeShown;
+    /** The InputAttack method that is about to show the last prompt a second time, or null. See {@link #shownAgain}. */
+    private volatile String shownFirst;
+    /** Forge's input that showed the last prompt. */
+    private volatile Input shownInput;
     private volatile Map<String, Object> buttons = buttons("OK", "Cancel", false, false);
     private volatile Map<String, Object> selection = Map.of();
     private volatile Map<String, Object> dialog;
@@ -120,21 +127,30 @@ final class CopilotGui extends RemoteClientGuiGame {
     }
 
     /**
-     * True when Forge's InputAttack shows its prompt a second time for one thing the seat did. It does that when it
-     * starts, for the Alpha Strike button, and for a click on a planeswalker or battle to attack. The seat's client
-     * counts such a prompt once ({@link AgentGuiGame}), and so does the copilot.
+     * True when Forge shows the prompt that is up a second time for one thing the seat did. The seat's client counts
+     * such a prompt once ({@link AgentGuiGame}), and so does the copilot. Forge puts up an input again when it has just
+     * replaced another (InputProxy), and InputAttack shows its prompt twice when it starts, for the Alpha Strike button
+     * and for a click on a planeswalker or battle to attack. The client counts every priority prompt.
      */
-    private boolean shownAgain(final String text, final String cardName) {
+    private boolean shownAgain(final PlayerView player, final String text, final String cardName) {
         final Set<String> calls = StackWalker.getInstance().walk(frames -> frames
-                .filter(f -> f.getClassName().equals(InputAttack.class.getName())).map(StackWalker.StackFrame::getMethodName)
-                .collect(Collectors.toSet()));
-        // The button shows the prompt from alphaStrike and then from onCancel itself.
-        final boolean button = calls.contains("onCancel");
-        final boolean afterStrike = button && strikeShown && !calls.contains("alphaStrike");
-        strikeShown = button && calls.contains("alphaStrike");
-        // A click on a card switches the buttons off first, so only its second prompt finds OK enabled.
-        return (calls.contains("showMessage") || calls.contains("onCardSelected") || afterStrike) && !waiting
-                && Boolean.TRUE.equals(buttons.get("okEnabled")) && text.equals(prompt) && Objects.equals(cardName, promptCard);
+                .filter(f -> f.getClassName().equals(InputAttack.class.getName()) || f.getClassName().equals(InputBase.class.getName()))
+                .map(StackWalker.StackFrame::getMethodName).collect(Collectors.toSet()));
+        final Input input = getGameController(player) instanceof PlayerControllerHuman c ? c.getInputProxy().getInput() : null;
+        final boolean sameInput = input != null && input == shownInput;
+        shownInput = input;
+        final boolean second;
+        if (calls.contains("showMessageInitial")) {
+            shownFirst = null;
+            second = sameInput && !(input instanceof InputPassPriority);
+        } else {
+            // The first showing comes from a method these two call, and the second from themselves.
+            final String cause = Stream.of("onCancel", "onCardSelected").filter(calls::contains).findFirst().orElse(null);
+            final boolean first = cause != null && calls.contains("onCancel".equals(cause) ? "alphaStrike" : "setCurrentDefender");
+            second = cause != null && !first && cause.equals(shownFirst);
+            shownFirst = first ? cause : null;
+        }
+        return second && !waiting && Boolean.TRUE.equals(buttons.get("okEnabled")) && text.equals(prompt) && Objects.equals(cardName, promptCard);
     }
 
     @Override
@@ -142,7 +158,7 @@ final class CopilotGui extends RemoteClientGuiGame {
         keep(() -> {
             final String text = message == null ? "" : message;
             final String name = CopilotView.name(card, viewer);
-            final boolean again = shownAgain(text, name);
+            final boolean again = shownAgain(playerView, text, name);
             prompt = text;
             promptCard = name;
             waiting = false;
