@@ -4,12 +4,17 @@ import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertFalse;
 import static org.testng.Assert.assertTrue;
 
-import org.testng.annotations.AfterClass;
+import org.testng.annotations.AfterMethod;
 import org.testng.annotations.BeforeClass;
 import org.testng.annotations.Test;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
+
+import forge.game.player.PlayerView;
+import forge.gamemodes.net.server.FServerManager;
+import forge.gamemodes.net.server.RemoteClientGuiGame;
+import forge.trackable.TrackableCollection;
 
 /**
  * The seat sets where it is asked on an empty stack. The seat's deck is Mountains and Shock, and it never
@@ -32,10 +37,11 @@ public class AgentStopsTest {
         RiggedMatch.initializeModel();
     }
 
-    @AfterClass(alwaysRun = true)
+    @AfterMethod(alwaysRun = true)
     public void tearDown() throws Exception {
         if (match != null) {
             match.close("stops");
+            match = null;
         }
     }
 
@@ -121,5 +127,27 @@ public class AgentStopsTest {
             match.basics(g, "Mountain", "no spell", 99);
         }
         match.finish();
+    }
+
+    /**
+     * The host sends a seat the first game of a match before it takes anything from it, and drops what comes sooner.
+     * Here that lasts a second.
+     */
+    @Test(timeOut = 120_000)
+    public void theHostGetsTheSettingsItDroppedAsTheMatchOpened() throws Exception {
+        match = RiggedMatch.inLobby();
+        new RemoteClientGuiGame(FServerManager.getInstance().findClientByIndex(1)) {
+            @Override
+            public void openView(final TrackableCollection<PlayerView> myPlayers) {
+                super.openView(myPlayers);
+                try {
+                    Thread.sleep(1_000);
+                } catch (final InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        };
+        match.start(DECK);
+        AgentGameTest.waitFor("the host holds the seat's settings", 20_000, match::hostAsksSeatAboutAutoYields);
     }
 }

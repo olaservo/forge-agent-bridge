@@ -129,6 +129,8 @@ final class AgentGuiGame extends SeatGuiGame {
     volatile PendingDecision pending;
     /** Counts games opened, so the session can tell a new game from the one it already set up. */
     volatile int gamesOpened;
+    /** True once the host has shown a prompt in the game that is open. */
+    volatile boolean prompted;
 
     /**
      * The games won in the match by player name, as the host counted them when a game ended. {@code games} is
@@ -657,6 +659,8 @@ final class AgentGuiGame extends SeatGuiGame {
 
     @Override
     public void showPromptMessage(final PlayerView playerView, final String message, final CardView card) {
+        // "Waiting for ..." comes here too, from awaitNextInput, and is not a prompt of the host's.
+        prompted |= !batching;
         displayChanges.incrementAndGet();
         // Cancels the host's 250 ms timer that would replace this prompt with "Waiting for ...", as the desktop does.
         cancelAwaitNextInput();
@@ -799,6 +803,7 @@ final class AgentGuiGame extends SeatGuiGame {
             sideboardChange = null;
         }
         logStart = gv == null || gv.getGameLog() == null ? 0 : gv.getGameLog().getAllEntries().size();
+        prompted = false;
         gamesOpened++;
         changed();
     }
