@@ -40,6 +40,7 @@ import forge.gamemodes.match.HostedMatch;
 import forge.gamemodes.net.server.FServerManager;
 import forge.gamemodes.net.server.RemoteClientGuiGame;
 import forge.gamemodes.net.server.ServerGameLobby;
+import forge.player.PlayerControllerHuman;
 
 /**
  * {@link MatchHost} with a {@link Copilot} on one seat. Two bridge seats play. What {@code GET /copilot}
@@ -339,6 +340,15 @@ public class CopilotHostTest {
         return mine.equals(theirs) ? null : "hand " + mine + " against " + theirs;
     }
 
+    /** Has the host show the watched seat its prompt once more, as when Forge puts up an input. */
+    private void showPromptAgain() {
+        for (final PlayerControllerHuman c : lobby.getHostedMatch().getHumanControllers()) {
+            if (WATCHED.equals(c.getPlayer().getName())) {
+                c.getInputQueue().updateObservers();
+            }
+        }
+    }
+
     /** Names of the opponent's cards that no player may see now: in its hand or library and in no public zone. */
     private Set<String> hiddenOpponentNames() {
         final HostedMatch match = lobby.getHostedMatch();
@@ -401,6 +411,7 @@ public class CopilotHostTest {
         boolean scry = false;
         boolean attackCompared = false;
         boolean walkerPut = false;
+        final Set<String> repeated = new TreeSet<>();
         String largest = "";
         String withDialog = null;
         final long deadline = System.currentTimeMillis() + 240_000;
@@ -453,6 +464,14 @@ public class CopilotHostTest {
                     break; // the other player is acting
                 }
                 difference = difference(after, client);
+                if (difference == null && repeated.add(client.getAsJsonObject("buttons").get("ok") + client.get("prompt").getAsString().replaceAll("[^A-Za-z].*", ""))) {
+                    // Forge shows a prompt again when one input replaces another quickly. Here each kind of prompt is.
+                    showPromptAgain();
+                    Thread.sleep(1_000);
+                    attempt = -1;
+                    difference = "not compared";
+                    continue;
+                }
                 if (difference == null) {
                     compared++;
                     comparedTurns.add(client.get("turn").getAsInt());
@@ -460,7 +479,7 @@ public class CopilotHostTest {
                     attackCompared |= watched.attackClicks.isEmpty() && client.get("prompt").getAsString().startsWith("Select creatures to attack");
                     comparedPrompts.add(client.get("prompt").getAsString().replace('\n', '|').replaceAll("[0-9]+", "#") + " " + client.get("buttons"));
                 } else if (attempt == 3) {
-                    throw new AssertionError("the copilot differs from the seat's client: " + difference);
+                    throw new AssertionError("the copilot differs from the seat's client: " + difference + " at " + client.get("prompt") + ", shown again: " + repeated);
                 } else {
                     Thread.sleep(300);
                 }

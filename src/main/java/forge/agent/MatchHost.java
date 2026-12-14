@@ -484,15 +484,15 @@ public final class MatchHost {
         final String start = eventStarted ? " It is under way."
                 : " It starts when " + (seats - ai) + " player" + (seats - ai == 1 ? " has" : "s have") + " joined and readied. No deck is needed to ready.";
         if (e.getDraft() == null) {
-            return "This lobby hosts a sealed event, " + e.getProductDescription() + "." + start;
+            return AgentSession.EVENT_NOTICE + "a sealed event, " + e.getProductDescription() + "." + start;
         }
         final String clock = e.getPickTimerSeconds() > 0 ? " Each pick has " + e.getPickTimerSeconds() + " seconds." : " Picks have no clock.";
         if (e.getDraft() instanceof SequenceDraft sequence) {
-            return "This lobby hosts a two-player draft from the cube " + sequence.cube() + ". " + sequence.variant().rules() + clock + start;
+            return AgentSession.EVENT_NOTICE + "a two-player draft from the cube " + sequence.cube() + ". " + sequence.variant().rules() + clock + start;
         }
         final int pod = e.getDraft().getPodSize();
         final int drafters = pod - seats;
-        return "This lobby hosts a booster draft, " + e.getProductDescription() + ", in a pod of " + pod + "."
+        return AgentSession.EVENT_NOTICE + "a booster draft, " + e.getProductDescription() + ", in a pod of " + pod + "."
                 + (drafters > 0 ? " Forge's AI drafts in " + drafters + " seat" + (drafters == 1 ? "" : "s") + " and does not play afterwards." : "")
                 + clock
                 + start;
@@ -997,10 +997,6 @@ public final class MatchHost {
     }
 
     /**
-     * Tells each player who joins, in chat, which slots Forge's AI plays and with which deck, and what the
-     * event is while it has not started.
-     */
-    /**
      * Sends every client the lobby with the event as it is now. Forge copies the event into the lobby it sends only
      * when the lobby changes (ServerGameLobby.updateView), so a client reads the phase the event had at the last
      * change: LOBBY_GATHER through a whole draft.
@@ -1011,6 +1007,10 @@ public final class MatchHost {
         server.updateLobbyState();
     }
 
+    /**
+     * Tells each player who joins, in chat, which slots Forge's AI plays and with which deck, and what the event is
+     * until it is over. A player who joins during it is also sent the lobby.
+     */
     private void tellJoiners() {
         for (int i = 0; (ai > 0 || event != null) && i < lobby.getNumberOfSlots(); i++) {
             final RemoteClient client = server.getClientBySlotIndex(i);
