@@ -9,6 +9,7 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import forge.game.GameEntityView;
 import forge.game.GameView;
@@ -41,8 +42,8 @@ final class CopilotGui extends HostGuiGame {
     private volatile String prompt = "";
     private volatile String promptCard;
     private volatile boolean waiting;
-    /** True when the last prompt came from InputAttack.alphaStrike, for the Alpha Strike button. */
-    private volatile boolean strikeShown;
+    /** The InputAttack method that is about to show the last prompt a second time, or null. See {@link #shownAgain}. */
+    private volatile String shownFirst;
     private volatile Map<String, Object> buttons = buttons("OK", "Cancel", false, false);
     private volatile Map<String, Object> selection = Map.of();
     private volatile Map<String, Object> dialog;
@@ -127,13 +128,12 @@ final class CopilotGui extends HostGuiGame {
         final Set<String> calls = StackWalker.getInstance().walk(frames -> frames
                 .filter(f -> f.getClassName().equals(InputAttack.class.getName())).map(StackWalker.StackFrame::getMethodName)
                 .collect(Collectors.toSet()));
-        // The button shows the prompt from alphaStrike and then from onCancel itself.
-        final boolean button = calls.contains("onCancel");
-        final boolean afterStrike = button && strikeShown && !calls.contains("alphaStrike");
-        strikeShown = button && calls.contains("alphaStrike");
-        // A click on a card switches the buttons off first, so only its second prompt finds OK enabled.
-        return (calls.contains("showMessage") || calls.contains("onCardSelected") || afterStrike) && !waiting
-                && Boolean.TRUE.equals(buttons.get("okEnabled")) && text.equals(prompt) && Objects.equals(cardName, promptCard);
+        // The first showing comes from a method these three call, and the second from themselves.
+        final String cause = Stream.of("showMessage", "onCancel", "onCardSelected").filter(calls::contains).findFirst().orElse(null);
+        final boolean first = cause != null && calls.contains("onCancel".equals(cause) ? "alphaStrike" : "setCurrentDefender");
+        final boolean second = cause != null && !first && cause.equals(shownFirst);
+        shownFirst = first ? cause : null;
+        return second && !waiting && Boolean.TRUE.equals(buttons.get("okEnabled")) && text.equals(prompt) && Objects.equals(cardName, promptCard);
     }
 
     @Override

@@ -19,6 +19,7 @@ import forge.deck.DeckgenUtil;
 import forge.deck.io.DeckSerializer;
 import forge.game.ability.AbilityKey;
 import forge.game.card.Card;
+import forge.game.phase.PhaseType;
 import forge.game.player.Player;
 import forge.game.zone.ZoneType;
 import forge.gamemodes.match.HostedMatch;
@@ -168,7 +169,8 @@ final class RiggedMatch {
      * host waits on the seat, as {@link #hostPuts}.
      */
     private void keepAlive() {
-        if (!hostWaitsOnSeat()) {
+        // In the opponent's end step the bridge can press OK itself, and the host's game would move on meanwhile.
+        if (!hostWaitsOnSeat() || lobby.getHostedMatch().getGame().getPhaseHandler().is(PhaseType.END_OF_TURN)) {
             return;
         }
         // Not by name, which a test can change. The host's own seat is an AI.

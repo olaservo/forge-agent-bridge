@@ -55,6 +55,7 @@ public class CopilotHostTest {
     private static final String TOKEN = "test-token-7f3a";
     /** The other seat gets this planeswalker in play, so that the watched seat can choose whom to attack. */
     private static final String WALKER = "Garruk Wildspeaker";
+    private static final String ATTACKER = "Goblin Piker";
     private static final String WATCHED_DECK = String.join("\n",
             "[metadata]",
             "Name=Copilot Host Watched",
@@ -209,6 +210,8 @@ public class CopilotHostTest {
                 final String click = attackClicks.remove();
                 if (WALKER.equals(click)) {
                     act("selectCard", RiggedMatch.card(RiggedMatch.player(g, false), "battlefield", WALKER).get("id").getAsInt());
+                } else if (ATTACKER.equals(click)) {
+                    act("selectCard", RiggedMatch.card(me, "battlefield", ATTACKER).get("id").getAsInt());
                 } else {
                     act(click, null);
                 }
@@ -380,8 +383,9 @@ public class CopilotHostTest {
         final Seat watched = new Seat(WATCHED, "Mountain", false, new String[] {"Goblin Piker", "Shock", "Magma Jet"}, new int[] {2, 1, 2});
         final Seat opponent = new Seat(OPPONENT, "Forest", true, new String[] {"Grizzly Bears"}, new int[] {2});
         // The Alpha Strike button, the same button to call the attackers back, the action that is not a button, and the
-        // planeswalker. Forge shows the prompt twice for the first and the last.
-        watched.attackClicks.addAll(List.of("cancel", "cancel", "alphaStrike", "cancel", WALKER));
+        // planeswalker. Then a creature, to attack and to stay back. Forge shows the prompt twice for the first and for
+        // the planeswalker.
+        watched.attackClicks.addAll(List.of("cancel", "cancel", "alphaStrike", "cancel", WALKER, ATTACKER, ATTACKER));
         watched.http.post("/sit", BridgeHttp.body("port", hostPort, "name", WATCHED, "dck", WATCHED_DECK));
         AgentGameTest.waitFor("the host says in chat that the seat has a copilot", 20_000, () -> chat(watched.http).contains(WATCHED + " has a copilot"));
         opponent.http.post("/sit", BridgeHttp.body("port", hostPort, "name", OPPONENT, "dck", OPPONENT_DECK));
