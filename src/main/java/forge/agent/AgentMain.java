@@ -16,13 +16,14 @@ import forge.model.FModel;
  */
 public final class AgentMain {
 
+    static final int DEFAULT_PORT = 36744;
     private static final long AUTO_JOIN_INTERVAL_MILLIS = 5000;
 
     private AgentMain() {
     }
 
     public static void main(final String[] args) {
-        int port = 36744;
+        int port = DEFAULT_PORT;
         String autoPass = AgentSession.AUTO_PASS_OPPONENT_TURNS;
         String stops = AgentGuiGame.STOPS_DEFAULT;
         String autoJoin = null;

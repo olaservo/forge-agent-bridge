@@ -1,0 +1,551 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Draft table</title>
+<style>
+  :root { color-scheme: dark; --bg: #16191d; --panel: #20252b; --line: #39414a; --text: #e8eaed; --dim: #a3adb8; --accent: #e0a53a; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.4 system-ui, sans-serif; }
+  header { display: flex; flex-wrap: wrap; gap: 4px 20px; align-items: baseline; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+  h1 { font-size: 18px; margin: 0; }
+  h2 { font-size: 15px; margin: 0 0 6px; }
+  .dim { color: var(--dim); }
+  #turn { font-weight: 600; }
+  #turn.mine { color: var(--accent); }
+  #problem { color: #ff9c8f; }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 16px; padding: 12px 16px; align-items: start; }
+  #prompt { margin: 0 0 10px; }
+  /* A card is 5 wide by 7 high. */
+  .card { position: relative; width: var(--w); aspect-ratio: 5 / 7; border: 1px solid var(--line); border-radius: 5% / 3.6%; background: var(--panel); overflow: hidden; }
+  .card img { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .card .face { height: 100%; padding: 8px; font-size: 12px; overflow: auto; white-space: pre-line; }
+  .card .face b { display: block; font-size: 14px; }
+  .card.gone { background: none; border-style: dashed; }
+  .card.back { display: grid; place-items: center; text-align: center; color: var(--dim); background: repeating-linear-gradient(45deg, #23292f 0 8px, #1c2126 8px 16px); }
+  .card.open { cursor: pointer; }
+  .chosen { outline: 3px solid var(--accent); }
+  button { font: inherit; color: var(--text); background: #2d353d; border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; cursor: pointer; }
+  button:hover:enabled, button:focus-visible, .open:focus-visible { border-color: var(--accent); }
+  button:disabled { opacity: .4; cursor: default; }
+  button.chosen { background: var(--accent); border-color: var(--accent); color: #1b1404; font-weight: 600; outline: none; }
+  /* Three cards and the buttons have to fit the height of the window. */
+  #table.grid { --w: min(calc((100vh - 230px) / 3 * 5 / 7), calc((100vw - 440px) / 3), 250px); display: grid; grid-template-columns: 84px repeat(3, var(--w)); gap: 8px; }
+  .row { align-self: center; }
+  #table.zones { display: flex; flex-wrap: wrap; gap: 14px 24px; }
+  /* Four piles side by side. The cards of a pile overlap, so that each shows its name. */
+  #table.piles { --w: min(calc((100vw - 400px) / 4), 230px); display: grid; grid-template-columns: repeat(4, var(--w)); gap: 12px; align-items: start; }
+  .pile button { width: 100%; margin-bottom: 8px; }
+  .pile .card + .card { margin-top: calc(var(--w) * -1.2); }
+  .cards { display: flex; flex-wrap: wrap; gap: 8px; }
+  .zone { --w: 200px; }
+  .zone.some { --w: 150px; }
+  .zone.many { --w: 112px; }
+  #moves { display: flex; flex-wrap: wrap; gap: 10px; min-height: 42px; margin: 10px 0; position: sticky; bottom: 0; padding: 8px 0; background: var(--bg); }
+  #moves button { text-align: left; max-width: 620px; }
+  /* The lists scroll beside the table, which stays in view. When the draft is over they are the page. */
+  aside { max-height: calc(100vh - 70px); overflow-y: auto; }
+  main.over { display: block; max-width: 900px; margin: 0 auto; }
+  main.over aside { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: start; max-height: none; }
+  main.over #last { grid-column: 1 / -1; }
+  summary { cursor: pointer; font-weight: 600; }
+  aside section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; }
+  aside ul { list-style: none; margin: 0; padding: 0; }
+  aside li { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; padding: 1px 3px; border-radius: 4px; }
+  aside li.open { cursor: pointer; }
+  aside li.chosen { outline-width: 2px; }
+  .group { font-size: 12px; color: var(--dim); margin-top: 6px; }
+  #preview { position: fixed; display: flex; gap: 8px; pointer-events: none; z-index: 5; }
+  #preview img { width: 300px; max-width: 46vw; aspect-ratio: 5 / 7; border-radius: 14px; box-shadow: 0 4px 24px #000; }
+  #message { max-width: 620px; margin: 40px auto; padding: 0 16px; }
+  #message input { font: inherit; text-transform: uppercase; padding: 8px; width: 10em; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 6px; }
+  [hidden] { display: none !important; }
+  @media (max-width: 900px) {
+    main { grid-template-columns: minmax(0, 1fr); }
+    aside { max-height: none; }
+    #table.grid { --w: min(calc((100vw - 130px) / 3), 250px); grid-template-columns: 66px repeat(3, var(--w)); }
+    #table.piles { --w: calc((100vw - 70px) / 4); }
+    .zone, .zone.some, .zone.many { --w: min(calc((100vw - 60px) / 3), 150px); }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">Draft table</h1>
+  <span id="turn" role="status"></span>
+  <span id="where" class="dim"></span>
+  <span id="problem" role="alert"></span>
+</header>
+<div id="message" hidden>
+  <p id="say"></p>
+  <form id="enter" hidden><label>Code <input id="code" maxlength="8" autocomplete="off"></label> <button>Open</button></form>
+</div>
+<main id="main" hidden>
+  <div id="play">
+    <p id="prompt"></p>
+    <div id="table"></div>
+    <div id="moves"></div>
+  </div>
+  <aside>
+    <section id="last" hidden></section>
+    <section id="mine"></section>
+    <section id="theirs"></section>
+    <section><details><summary>Rules</summary><p id="rules"></p></details></section>
+  </aside>
+</main>
+<div id="preview" hidden></div>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const make = (tag, text, cls) => {
+  const e = document.createElement(tag);
+  if (text !== undefined) e.textContent = text;
+  if (cls) e.className = cls;
+  return e;
+};
+
+/** The name of the list of the seat's own pool, for the cards a move costs. */
+const POOL = "pool";
+
+let code = location.hash.slice(1).trim().toUpperCase();
+let state = null;
+/** The line chosen in a grid. */
+let line = null;
+/** The cards selected, as zone name to the places in that zone. Copies of a card are selected apart. */
+let selected = new Map();
+let sending = false;
+let run = 0;
+
+// ---- Pictures, from Scryfall by card name, in one request for all the names the page has not asked for ----
+
+/** Card name to the addresses of its faces' pictures, or null when there is none. */
+const pictures = new Map();
+let asking = Promise.resolve();
+
+/** Forge joins the halves of a split card and no other faces, and Scryfall joins them all but finds none by the joined name. */
+const frontOf = (name) => name.split(" // ")[0];
+
+function askForPictures(names) {
+  const wanted = [...new Set(names)].filter((n) => !pictures.has(n));
+  wanted.forEach((n) => pictures.set(n, null));
+  for (let i = 0; i < wanted.length; i += 75) {
+    const part = wanted.slice(i, i + 75);
+    asking = asking.then(() => fetchPictures(part)).catch(() => {
+      // Offline or refused. The cards stay as text, and are asked for again with the next change.
+      part.forEach((n) => pictures.delete(n));
+    });
+  }
+}
+
+async function fetchPictures(names) {
+  const res = await fetch("https://api.scryfall.com/cards/collection", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify({ identifiers: names.map((name) => ({ name: frontOf(name) })) }),
+  });
+  if (!res.ok) throw new Error("Scryfall answered " + res.status);
+  for (const card of (await res.json()).data) {
+    const faces = (card.image_uris ? [card] : card.card_faces ?? []).map((f) => f.image_uris?.normal).filter(Boolean);
+    for (const name of names) {
+      if (faces.length && frontOf(name) === frontOf(card.name)) pictures.set(name, faces);
+    }
+  }
+  if (state?.started) draw();
+  // Scryfall asks for no more than a few requests a second.
+  await new Promise((done) => setTimeout(done, 500));
+}
+
+// ---- Cards ----
+
+const costOf = (card) => (card.manaCost && card.manaCost !== "no cost" ? card.manaCost.replace(/[{}]/g, " ").replace(/ +/g, " ").trim() : "");
+const isLand = (card) => /\bLand\b/.test(card.type ?? "");
+const COLORS = [["W", "White"], ["U", "Blue"], ["B", "Black"], ["R", "Red"], ["G", "Green"], ["M", "Multicolor"], ["C", "Colorless"], ["L", "Land"]];
+
+function colorOf(card) {
+  if (isLand(card)) return "L";
+  const letters = new Set((card.manaCost ?? "").match(/[WUBRG]/g) ?? []);
+  return letters.size === 0 ? "C" : letters.size > 1 ? "M" : [...letters][0];
+}
+
+const manaValue = (card) => (card.manaCost?.match(/\{[^}]+\}/g) ?? []).reduce((sum, s) => {
+  const n = s.match(/\d+/);
+  return sum + (n ? Number(n[0]) : s === "{X}" ? 0 : 1);
+}, 0);
+
+const place = (card) => COLORS.findIndex(([letter]) => letter === colorOf(card));
+/** Cards with their places in the list they came from, by colour and then cost. */
+const sorted = (cards) => cards.map((card, index) => ({ card, index })).filter((c) => c.card)
+  .sort((a, b) => place(a.card) - place(b.card) || manaValue(a.card) - manaValue(b.card) || a.card.name.localeCompare(b.card.name));
+
+function cardElement(card, cls) {
+  if (!card) return make("div", undefined, "card gone");
+  const box = make("div", undefined, "card" + (cls ? " " + cls : ""));
+  const face = make("div", undefined, "face");
+  face.append(make("b", card.name), make("span", [costOf(card), card.type].filter(Boolean).join("\n") + "\n\n" + (card.oracle ?? "").replace(/\\n/g, "\n")));
+  if (/Creature/.test(card.type ?? "")) face.append(make("b", card.power + "/" + card.toughness));
+  box.append(face);
+  const src = pictures.get(card.name)?.[0];
+  if (src) {
+    const img = make("img");
+    img.alt = card.name;
+    img.loading = "lazy";
+    img.onerror = () => img.remove();
+    img.src = src;
+    box.append(img);
+  }
+  showsPreview(box, card);
+  return box;
+}
+
+// ---- Selecting cards for a move ----
+
+const chosenIn = (zone) => selected.get(zone) ?? new Set();
+
+/** The most cards of a zone any open move takes, or 0 when none takes any. */
+function limitOf(zone) {
+  if (!state.yourTurn) return 0;
+  return Math.max(0, ...state.moves.map((m) => (zone === POOL ? m.give ?? 0 : m.from === zone ? m.max : 0)));
+}
+
+/** Whether the last press was with a mouse. A finger cannot rest on a card to see it large. */
+let mouse = true;
+addEventListener("pointerdown", (e) => { mouse = e.pointerType === "mouse"; }, true);
+
+function selectable(element, zone, index, card) {
+  const limit = limitOf(zone);
+  if (!limit) return;
+  const chosen = chosenIn(zone);
+  element.classList.add("open");
+  element.classList.toggle("chosen", chosen.has(index));
+  element.tabIndex = 0;
+  element.setAttribute("role", "checkbox");
+  element.setAttribute("aria-checked", String(chosen.has(index)));
+  element.dataset.place = zone + ":" + index;
+  element.onclick = () => {
+    if (sending) return;
+    const next = new Set(chosenIn(zone));
+    if (next.has(index)) next.delete(index);
+    else {
+      // With one card to choose, another takes its place.
+      if (limit === 1) next.clear();
+      if (next.size < limit) next.add(index);
+    }
+    selected.set(zone, next);
+    const scrolled = document.querySelector("aside").scrollTop;
+    draw();
+    document.querySelector("aside").scrollTop = scrolled;
+    const drawn = [...document.querySelectorAll("[data-place]")].find((e) => e.dataset.place === zone + ":" + index);
+    drawn?.focus({ preventScroll: true });
+    // A tap that selects a card also shows it large, and the tap that takes it out again hides it.
+    if (!mouse) {
+      if (drawn && next.has(index)) preview(drawn, card);
+      else hidePreview();
+    }
+  };
+  element.onkeydown = (e) => {
+    if (e.key === " " || e.key === "Enter") {
+      e.preventDefault();
+      element.onclick();
+    }
+  };
+}
+
+const namesIn = (zone, cards) => [...chosenIn(zone)].map((i) => cards[i].name);
+
+function moveButton(move) {
+  const word = move.action[0].toUpperCase() + move.action.slice(1);
+  const b = make("button");
+  let body = { action: move.action };
+  let ready = true;
+  if (move.from) {
+    const cards = state.zones.find((z) => z.name === move.from)?.cards ?? [];
+    const picked = chosenIn(move.from).size;
+    ready = picked >= move.min && picked <= move.max;
+    body.cards = namesIn(move.from, cards);
+    let count = picked + " of " + move.max + " selected";
+    if (move.min === 0) count = picked + " in pile 1, " + (cards.length - picked) + " in pile 2";
+    if (move.give) {
+      const paid = chosenIn(POOL).size;
+      ready &&= paid === move.give;
+      body.give = namesIn(POOL, state.pool);
+      count += ", " + paid + " of " + move.give + " of your pool to give";
+    }
+    b.textContent = word + ": " + count;
+    b.title = move.does;
+  } else {
+    b.textContent = move.does.startsWith(word) ? move.does : word + ": " + move.does;
+  }
+  b.disabled = sending || !ready;
+  b.onclick = () => send(body);
+  return b;
+}
+
+// ---- The table ----
+
+const cellsOf = (action) => {
+  const [way, n] = action.split(" ");
+  return [0, 1, 2].map((i) => (way === "row" ? (n - 1) * 3 + i : i * 3 + (n - 1)));
+};
+
+function lineButton(action) {
+  const b = make("button", action[0].toUpperCase() + action.slice(1), (action.startsWith("row") ? "row" : "column") + (line === action ? " chosen" : ""));
+  b.disabled = sending || !state.moves.some((m) => m.action === action);
+  b.setAttribute("aria-pressed", String(line === action));
+  b.onclick = () => {
+    line = line === action ? null : action;
+    draw();
+    [...$("table").querySelectorAll("button")].find((x) => x.textContent === b.textContent)?.focus();
+  };
+  return b;
+}
+
+/** A grid is chosen from by its lines: a button for each row and column, and one to take the chosen line. */
+function drawGrid() {
+  const cells = state.zones.flatMap((z) => z.cards);
+  const lit = line ? cellsOf(line) : [];
+  const parts = [make("span")];
+  for (let n = 1; n <= 3; n++) parts.push(lineButton("column " + n));
+  for (let n = 1; n <= 3; n++) {
+    parts.push(lineButton("row " + n));
+    for (let i = (n - 1) * 3; i < n * 3; i++) parts.push(cardElement(cells[i], lit.includes(i) ? "chosen" : ""));
+  }
+  $("table").className = "grid";
+  $("table").replaceChildren(...parts);
+  const take = line && state.moves.find((m) => m.action === line);
+  if (!take) {
+    $("moves").replaceChildren();
+    return;
+  }
+  const b = make("button", "Take " + line + ": " + take.does.replace(/^Take /, ""));
+  b.disabled = sending;
+  b.onclick = () => send({ action: line });
+  $("moves").replaceChildren(b);
+}
+
+function zoneElement(zone) {
+  const box = make("section", undefined, "zone" + (zone.size > 20 ? " many" : zone.size > 4 ? " some" : ""));
+  box.append(make("h2", zone.name + " (" + zone.size + ")"));
+  const cards = make("div", undefined, "cards");
+  if (!zone.cards) {
+    if (zone.size) cards.append(make("div", zone.size === 1 ? "1 card, face down" : zone.size + " cards, face down", "card back"));
+  } else {
+    const order = zone.size > 8 ? sorted(zone.cards) : zone.cards.map((card, index) => ({ card, index }));
+    for (const { card, index } of order) {
+      const e = cardElement(card);
+      selectable(e, zone.name, index, card);
+      cards.append(e);
+    }
+  }
+  if (!zone.size) cards.append(make("span", "empty", "dim"));
+  box.append(cards);
+  return box;
+}
+
+/** The open piles of Winchester, each with the button that takes it. */
+function drawPiles() {
+  $("table").className = "piles";
+  $("table").replaceChildren(...state.zones.filter((z) => z.cards).map((zone) => {
+    const box = make("section", undefined, "pile");
+    const action = zone.name.toLowerCase();
+    const b = make("button", zone.size ? "Take " + action + " (" + zone.size + ")" : zone.name + " is empty");
+    b.disabled = sending || !state.moves.some((m) => m.action === action);
+    b.onclick = () => send({ action });
+    box.append(b, ...zone.cards.map((card) => cardElement(card)));
+    return box;
+  }));
+  $("moves").replaceChildren();
+}
+
+function drawTable() {
+  $("prompt").textContent = state.prompt;
+  if (state.variant === "grid") {
+    drawGrid();
+    return;
+  }
+  if (state.variant === "winchester") {
+    drawPiles();
+    return;
+  }
+  $("table").className = "zones";
+  $("table").replaceChildren(...state.zones.map(zoneElement));
+  $("moves").replaceChildren(...state.moves.map(moveButton));
+}
+
+function drawPool(section, title, cards, total, zone) {
+  const parts = [make("h2", title + " (" + total + ")")];
+  const all = sorted(cards);
+  for (const [letter, name] of COLORS) {
+    const group = all.filter((c) => colorOf(c.card) === letter);
+    if (!group.length) continue;
+    parts.push(make("div", name + " " + group.length, "group"));
+    const list = make("ul");
+    for (const { card, index } of group) {
+      const item = make("li");
+      item.append(make("span", card.name), make("span", costOf(card), "dim"));
+      showsPreview(item, card);
+      if (zone) selectable(item, zone, index, card);
+      list.append(item);
+    }
+    parts.push(list);
+  }
+  if (total > cards.length) parts.push(make("div", (cards.length ? "and " : "") + (total - cards.length) + " you have not seen", "group"));
+  section.replaceChildren(...parts);
+}
+
+/** Shows a card's faces, large, when the mouse is on it. A tap shows them and a second tap takes them away. */
+function showsPreview(element, card) {
+  element.onpointerenter = (e) => { if (e.pointerType === "mouse") preview(element, card); };
+  element.onpointerleave = (e) => { if (e.pointerType === "mouse") hidePreview(); };
+  element.onclick = () => { if (previewed === card.name) hidePreview(); else preview(element, card); };
+}
+
+let previewed = null;
+
+function hidePreview() {
+  previewed = null;
+  $("preview").hidden = true;
+}
+
+function preview(element, card) {
+  const faces = pictures.get(card.name);
+  if (!faces) return;
+  previewed = card.name;
+  const box = $("preview");
+  box.replaceChildren(...faces.map((src) => {
+    const img = make("img");
+    img.alt = card.name;
+    img.src = src;
+    return img;
+  }));
+  box.hidden = false;
+  const at = element.getBoundingClientRect();
+  // For a card on the table, beside the table when the window has room, so that the cards next to it stay in view.
+  const beside = ($("table").className === "grid" ? $("table").lastElementChild : $("table")).getBoundingClientRect().right;
+  const edge = $("table").contains(element) && beside + 12 + box.offsetWidth <= innerWidth ? beside : at.right;
+  const right = edge + 12 + box.offsetWidth <= innerWidth;
+  box.style.left = Math.max(8, right ? edge + 12 : at.left - 12 - box.offsetWidth) + "px";
+  box.style.top = Math.max(8, Math.min(at.top, innerHeight - box.offsetHeight - 8)) + "px";
+}
+
+function drawLast() {
+  const last = state.log.slice(-4);
+  $("last").hidden = !last.length;
+  $("last").replaceChildren(make("h2", "Last moves"), ...last.map((l) => make("div", l.round + ": " + (l.you ? "you" : state.opponent) + " " + l.text)));
+}
+
+function showMessage(text, askCode) {
+  $("main").hidden = true;
+  $("message").hidden = false;
+  $("say").textContent = text;
+  $("enter").hidden = !askCode;
+}
+
+function draw() {
+  const link = /^(.*)(https:\/\/\S+)$/.exec(state.rules);
+  $("rules").textContent = link ? link[1] : state.rules;
+  if (link) {
+    const a = make("a", link[2]);
+    a.href = link[2];
+    a.target = "_blank";
+    $("rules").append(a);
+  }
+  $("title").textContent = state.format + (/draft$/i.test(state.format) ? ", " : " draft, ") + state.cube;
+  hidePreview();
+  if (!state.started) {
+    $("turn").textContent = "";
+    showMessage(state.rules + " The draft starts here when both players are ready in the Forge lobby.");
+    return;
+  }
+  $("turn").textContent = state.over ? "The draft is over" : state.yourTurn ? "Your turn" : "Waiting for " + state.opponent;
+  $("turn").className = state.yourTurn ? "mine" : "";
+  document.title = state.over ? "Draft over" : state.yourTurn ? "Your turn, " + state.progress : "Draft table";
+  $("where").textContent = state.over ? "Build your deck in Forge, from the pool it opens for you." : state.progress;
+  $("message").hidden = true;
+  $("main").hidden = false;
+  $("main").className = state.over ? "over" : "";
+  $("play").hidden = state.over;
+  if (!state.over) drawTable();
+  drawLast();
+  drawPool($("mine"), state.you, state.pool, state.pool.length, state.over ? undefined : POOL);
+  drawPool($("theirs"), state.opponent, state.opponentPool, state.opponentCount);
+}
+
+// ---- The host ----
+
+/** Answers can come out of order: one that is older than what is shown is dropped. */
+function show(next) {
+  if (state && next.revision < state.revision) return;
+  if (!state || next.at !== state.at) {
+    line = null;
+    selected = new Map();
+  }
+  state = next;
+  if (state.started) {
+    const cards = [...(state.zones ?? []).flatMap((z) => z.cards ?? []), ...state.pool, ...state.opponentPool];
+    askForPictures(cards.filter(Boolean).map((c) => c.name));
+  }
+  draw();
+}
+
+const headers = () => ({ Authorization: "Bearer " + code });
+
+async function follow() {
+  const mine = ++run;
+  state = null;
+  while (mine === run) {
+    try {
+      const res = await fetch("/state" + (state ? "?after=" + state.revision : ""), { headers: headers() });
+      const body = await res.json();
+      if (mine !== run) return;
+      if (res.status === 401) {
+        showMessage(body.error, true);
+        return;
+      }
+      if (!res.ok) throw new Error(body.error);
+      $("problem").textContent = "";
+      show(body);
+    } catch {
+      if (mine !== run) return;
+      $("problem").textContent = "The host does not answer. Trying again.";
+      await new Promise((done) => setTimeout(done, 2000));
+    }
+  }
+}
+
+async function send(move) {
+  if (sending) return;
+  sending = true;
+  const body = JSON.stringify({ ...move, at: state.at });
+  draw();
+  let problem = "";
+  try {
+    const res = await fetch("/act", { method: "POST", headers: { ...headers(), "Content-Type": "application/json" }, body });
+    const answer = await res.json();
+    if (answer.error) problem = answer.error;
+    if (answer.revision) show(answer);
+  } catch {
+    problem = "The move may not have reached the host. Check the table before you move again.";
+  }
+  sending = false;
+  $("problem").textContent = problem;
+  draw();
+}
+
+$("enter").onsubmit = (e) => {
+  e.preventDefault();
+  const entered = "#" + $("code").value.trim().toUpperCase();
+  if (location.hash === entered) follow();
+  else location.hash = entered;
+};
+
+addEventListener("hashchange", () => {
+  code = location.hash.slice(1).trim().toUpperCase();
+  follow();
+});
+
+if (code) follow();
+else showMessage("Enter the code at the end of the address the host sent you in the Forge lobby's chat.", true);
+</script>
+</body>
+</html>

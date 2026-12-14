@@ -3,6 +3,7 @@ package forge.agent;
 import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertFalse;
 import static org.testng.Assert.assertNotNull;
+import static org.testng.Assert.assertNull;
 import static org.testng.Assert.assertTrue;
 
 import java.util.List;
@@ -23,8 +24,12 @@ import forge.deck.Deck;
 import forge.gamemodes.limited.BoosterDraft;
 import forge.gamemodes.limited.IBoosterDraft;
 import forge.gamemodes.limited.LimitedPoolType;
+import forge.gamemodes.match.GameLobby.GameLobbyData;
 import forge.gamemodes.match.LobbySlotType;
+import forge.gamemodes.net.ChatMessage;
 import forge.gamemodes.net.EventFormat;
+import forge.gamemodes.net.EventPhase;
+import forge.gamemodes.net.NetworkEventView;
 import forge.gamemodes.net.event.DraftPickEvent;
 import forge.gamemodes.net.server.FServerManager;
 import forge.gamemodes.net.server.ServerGameLobby;
@@ -270,6 +275,41 @@ public class AgentDraftTest {
         session.draftPackArrived(0, pack, 1, 0, 0);
         assertTrue(session.picks.isEmpty() && session.autoPicks.isEmpty(), "the first pack of a draft starts the lists again");
         assertEquals(session.draftSnapshot(false).get("at"), "1:1");
+    }
+
+    @Test
+    public void aPoolStaysForItsOwnEventOnly() {
+        final AgentSession session = new AgentSession();
+        final Deck pool = new Deck("Agent test pool of event A");
+        pool.getMain().add(FModel.getMagicDb().getCommonCards().getCard("Plains"));
+        try {
+            session.update(lobbyOf("A"), 0);
+            session.message(null, AgentSession.EVENT_NOTICE + "a draft. It is under way.", ChatMessage.MessageType.SYSTEM);
+            assertTrue(noticeOf(session).endsWith("It is under way."));
+            session.receiveEventPool("A", pool);
+            assertNull(noticeOf(session));
+            session.message(null, AgentSession.EVENT_NOTICE + "a draft. It is under way.", ChatMessage.MessageType.SYSTEM);
+            assertNull(noticeOf(session), "a notice that comes after the pool is not shown");
+            session.update(lobbyOf("A"), 0);
+            assertEquals(session.draftSnapshot(false).get("poolReceived"), true, "the lobby of the pool's event");
+            session.update(lobbyOf("B"), 0);
+            assertEquals(session.draftSnapshot(false).get("poolReceived"), false, "the lobby of another event");
+            assertNull(session.pool());
+            session.message(null, AgentSession.EVENT_NOTICE + "another draft.", ChatMessage.MessageType.SYSTEM);
+            assertTrue(noticeOf(session).endsWith("another draft."));
+        } finally {
+            FModel.getDecks().getNetworkEventDecks().delete(pool.getName());
+        }
+    }
+
+    private static GameLobbyData lobbyOf(final String eventId) {
+        final GameLobbyData data = new GameLobbyData();
+        data.setEventView(new NetworkEventView(eventId, EventFormat.BOOSTER_DRAFT, EventPhase.LOBBY_GATHER, List.of(), 0, "a cube", 3, 2, null));
+        return data;
+    }
+
+    private static String noticeOf(final AgentSession session) {
+        return (String) ((Map<?, ?>) session.lobbySnapshot().get("event")).get("notice");
     }
 
     @Test

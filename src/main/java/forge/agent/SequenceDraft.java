@@ -4,12 +4,14 @@ import java.io.File;
 import java.lang.reflect.Field;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Deque;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 import forge.card.ColorSet;
 import forge.card.MagicColor;
@@ -31,7 +33,7 @@ import forge.util.FileUtil;
 import forge.util.MyRandom;
 
 /**
- * A two-player draft from one shared pack at a time: Rochester, Glimpse, Double Rochester or Pancake. Forge's
+ * A two-player draft from one shared pack at a time: Glimpse, 1-2-1 or Pancake. Forge's
  * lobby runs it as it runs a booster draft ({@code ServerGameLobby.configureEvent}, {@code startDraftEvent}), so
  * a seat is sent the pack when it is its turn and answers with one card, and a Forge client or a bridge seat
  * drafts it with no change. The rules are in what this class answers to the lobby's {@code BoosterDraftHost}:
@@ -45,45 +47,41 @@ final class SequenceDraft extends BoosterDraft {
      * it picks it and it is not in its pool. Cards left when the steps run out are drafted by nobody.
      */
     enum Variant {
-        ROCHESTER("Rochester", 15, 6, "ABABABABABABABA",
-                "The two seats take turns picking one card from the pack until it is empty. "
-                        + "A seat sees the pack only on its turn, so the other seat's picks are not shown."),
-        GLIMPSE("Glimpse", 4, 22, "ABBA",
-                "The first seat picks one card, the other seat picks two, and the first seat gets the last card."),
-        DOUBLE_ROCHESTER("Double Rochester", 7, 12, "ABBAAAA",
-                "The first seat picks one card, the other seat picks two, and the first seat takes the last four."),
-        PANCAKE("Pancake", 11, 18, "ABBbbAA",
-                "The first seat picks one card. The other seat picks two cards, then picks two more that are burned: "
-                        + "they go to nobody. The first seat picks two more, and the last four cards go to nobody.");
+        GLIMPSE("Glimpse", 15, 18, "AaaBbbAaaBbbA"),
+        ONE_TWO_ONE("1-2-1", 4, 22, "ABBA"),
+        PANCAKE("Pancake", 11, 18, "ABBbbAA");
 
         final String title;
         final int packSize;
         final int packs;
         private final String steps;
-        private final String rules;
 
-        Variant(final String title, final int packSize, final int packs, final String steps, final String rules) {
+        Variant(final String title, final int packSize, final int packs, final String steps) {
             this.title = title;
             this.packSize = packSize;
             this.packs = packs;
             this.steps = steps;
-            this.rules = rules;
         }
 
         /** The variant of that name, with any case and with spaces, hyphens or underscores between the words. */
         static Variant named(final String name) {
-            final String wanted = name.trim().toUpperCase(Locale.ROOT).replaceAll("[ -]+", "_");
+            final String wanted = name.trim().toLowerCase(Locale.ROOT).replaceAll("[ _]+", "-");
             for (final Variant v : values()) {
-                if (v.name().equals(wanted)) {
+                if (v.option().equals(wanted)) {
                     return v;
                 }
             }
-            throw new IllegalArgumentException("no two-player draft named '" + name + "'. There are: rochester, glimpse, double-rochester, pancake");
+            throw new IllegalArgumentException("no two-player draft named '" + name + "'. There are: " + options());
         }
 
-        /** The name as an option takes it and the host's event line gives it, such as {@code double-rochester}. */
+        /** The name as an option takes it and the host's event line gives it, such as {@code 1-2-1}. */
         String option() {
-            return name().toLowerCase(Locale.ROOT).replace('_', '-');
+            return title.toLowerCase(Locale.ROOT).replace(' ', '-');
+        }
+
+        /** The names of all two-player drafts as {@code --variant} takes them, with those of the draft page. */
+        static String options() {
+            return Arrays.stream(values()).map(Variant::option).collect(Collectors.joining(", ")) + ", " + TableDraft.Format.options();
         }
 
         /** How many cards a full draft takes. */
@@ -103,12 +101,6 @@ final class SequenceDraft extends BoosterDraft {
 
         boolean burns(final int step) {
             return Character.isLowerCase(steps.charAt(step));
-        }
-
-        /** The rules in words, for the host to say in chat. */
-        String rules() {
-            return title + " draft, " + packs + " packs of " + packSize + " cards, one pack at a time. " + rules
-                    + " The seat that goes first changes with each pack.";
         }
     }
 
@@ -145,6 +137,15 @@ final class SequenceDraft extends BoosterDraft {
      * cards that can be dealt are shuffled and the variant's number dealt. A cube with fewer is refused.
      */
     static SequenceDraft fromCube(final Variant variant, final String cubeName) {
+        final Deal deal = deal(variant.title, variant.cards(), cubeName);
+        return new SequenceDraft(variant, deal.cards(), deal.cube());
+    }
+
+    /** A cube's cards that can be dealt, shuffled, and its name. */
+    record Deal(List<PaperCard> cards, String cube) { }
+
+    /** Shuffles what can be dealt of a cube, for a draft of that title that takes that many cards. */
+    static Deal deal(final String title, final int needed, final String cubeName) {
         final CustomLimited cube = cube(new File(ForgeConstants.DRAFT_DIR), cubeName);
         final List<PaperCard> all = cube.getCardPool().toFlatList();
         final List<PaperCard> cards = dealt(all);
@@ -156,17 +157,17 @@ final class SequenceDraft extends BoosterDraft {
             }
         }
         if (!out.isEmpty()) {
-            System.err.println("[match-host] left out of the " + variant.title + " draft: " + String.join("; ", out));
+            System.err.println("[match-host] left out of the " + title + " draft: " + String.join("; ", out));
         }
-        if (cards.size() < variant.cards()) {
-            throw new IllegalArgumentException("a " + variant.title + " draft takes " + variant.cards() + " cards and the cube "
+        if (cards.size() < needed) {
+            throw new IllegalArgumentException("a " + title + " draft takes " + needed + " cards and the cube "
                     + cube.getName() + " has " + cards.size() + " that can be dealt");
         }
         Collections.shuffle(cards, MyRandom.getRandom());
         // What BoosterDraft sets for a cube: the basic lands offered for the deck, and the AI's rankings.
         IBoosterDraft.LAND_SET_CODE[0] = cube.getLandSetCode() == null ? null : FModel.getMagicDb().getEditions().get(cube.getLandSetCode());
         IBoosterDraft.CUSTOM_RANKINGS_FILE[0] = cube.getCustomRankingsFileName();
-        return new SequenceDraft(variant, cards, cube.getName());
+        return new Deal(cards, cube.getName());
     }
 
     /**
