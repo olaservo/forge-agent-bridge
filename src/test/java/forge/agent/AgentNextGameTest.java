@@ -60,7 +60,8 @@ public class AgentNextGameTest {
             final JsonObject g = match.next();
             assertTrue(System.currentTimeMillis() < deadline, "no second target prompt in time; last state " + g);
             assertFalse(g.get("gameOver").getAsBoolean(), "the game ended early: " + g);
-            if (!g.has("selection")) {
+            // At the end of a turn with too many cards the selection is the hand to discard from.
+            if (!g.has("selection") || "CLEANUP".equals(RiggedMatch.str(g.get("phase")))) {
                 match.basics(g, "Mountain", SPELL, 1);
             } else if (g.getAsJsonObject("selection").getAsJsonArray("chosen").isEmpty()) {
                 match.act("selectPlayer", RiggedMatch.player(g, false).get("id").getAsInt());

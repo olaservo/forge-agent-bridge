@@ -19,6 +19,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
 import forge.deck.DeckgenUtil;
+import forge.game.player.Player;
 import forge.gamemodes.match.LobbySlot;
 import forge.gamemodes.match.LobbySlotType;
 import forge.gamemodes.net.server.FServerManager;
@@ -30,7 +31,8 @@ import forge.interfaces.IUpdateable;
  * the other seat, driven over its HTTP API like the MCP server does. The agent's deck is lands
  * plus Goblin Bushwhacker (kicker: an optional-cost dialog when cast) and Civic Wayfinder (an
  * enters trigger with a yes/no prompt, then a library-search dialog), so the pending-decision
- * path is exercised. Policy: answer a decision with its first option; on our main phase try each
+ * path is exercised. The host puts three Forests in play on the agent's first turn, so that it casts one
+ * of them before a fast random deck wins. Policy: answer a decision with its first option; on our main phase try each
  * hand card once (lands get played, spells get cast with Auto payment); otherwise press OK; when
  * OK is disabled, Cancel if allowed, else select the first card the prompt offers, or the first card
  * in hand (discard to hand size).
@@ -42,10 +44,10 @@ public class AgentGameTest {
             "[metadata]",
             "Name=Agent Kicker Test",
             "[Main]",
-            "10 Mountain",
-            "10 Forest",
-            "10 Goblin Bushwhacker",
-            "10 Civic Wayfinder");
+            "4 Mountain",
+            "14 Forest",
+            "4 Goblin Bushwhacker",
+            "18 Civic Wayfinder");
 
     private FServerManager server;
     private ServerGameLobby lobby;
@@ -121,8 +123,10 @@ public class AgentGameTest {
         int actions = 0;
         int decisions = 0;
         int casts = 0;
+        int searches = 0;
         long lastCardSelect = 0;
         String lastAutoPrompt = null;
+        boolean landsPut = false;
         final Set<String> decisionKinds = new LinkedHashSet<>();
         final Set<String> tried = new HashSet<>();
         long seen = -1;
@@ -156,6 +160,15 @@ public class AgentGameTest {
             final boolean myTurn = isMe(g, g.get("activePlayer"));
             final String phase = g.get("phase").isJsonNull() ? "" : g.get("phase").getAsString();
 
+            if (!landsPut && myTurn && phase.startsWith("MAIN") && okEnabled && g.get("priorityPrompt").getAsBoolean()) {
+                landsPut = true;
+                for (final Player p : lobby.getHostedMatch().getGame().getPlayers()) {
+                    for (int i = 0; i < 3 && "AgentBot".equals(p.getName()); i++) {
+                        RiggedMatch.put(p, "Forest");
+                    }
+                }
+            }
+
             if (pd != null && !pd.isJsonNull()) {
                 final JsonObject d = pd.getAsJsonObject();
                 http.record("GET /game#decision", g);
@@ -187,7 +200,12 @@ public class AgentGameTest {
             } else if (okEnabled && myTurn && "COMBAT_DECLARE_ATTACKERS".equals(phase) && tried.add(g.get("turn").getAsInt() + ":attack")) {
                 actions++;
                 http.post("/game/act", BridgeHttp.body("action", "alphaStrike"));
-            } else if (okEnabled && myTurn && phase.startsWith("MAIN") && nextUntried(g, tried) != null
+            } else if (librarySearch(g) != null) {
+                // Forge shows a search as a prompt that accepts cards in the library, not as a dialog.
+                searches++;
+                actions++;
+                http.post("/game/act", BridgeHttp.body("action", "selectCard", "id", librarySearch(g)));
+            } else if (g.get("priorityPrompt").getAsBoolean() && myTurn && phase.startsWith("MAIN") && nextUntried(g, tried) != null
                     && System.currentTimeMillis() - lastCardSelect > 2_000) {
                 // Two selections close together run concurrently on the host and can wedge the game thread.
                 final JsonObject card = nextUntried(g, tried);
@@ -223,11 +241,11 @@ public class AgentGameTest {
         assertFalse(full.get("waiting").getAsBoolean(), "not waiting after game over: " + full);
         assertFalse(full.get("hasPriority").getAsBoolean(), "no priority after game over: " + full);
         assertTrue(actions > 10, "agent passed priority through the game: " + actions);
-        assertTrue(decisions > 0, "at least one decision dialog was answered (kicker or library search)");
+        assertTrue(decisions + searches > 0, "a kicker dialog or a library search was answered");
         final JsonObject log = http.get("/game/log", Map.of("since", "0"));
         assertTrue(log.getAsJsonArray("log").size() > 10, "game log arrived");
         System.out.println("[AgentGameTest] game over on turn " + full.get("turn") + ", winner " + full.get("winner")
-                + ", " + actions + " actions, " + casts + " card selections on our main phase, " + decisions + " decisions " + decisionKinds
+                + ", " + actions + " actions, " + casts + " card selections on our main phase, " + decisions + " decisions " + decisionKinds + ", " + searches + " library searches"
                 + ", " + full.get("incorrectActions") + " incorrect");
 
         http.post("/game/act", BridgeHttp.body("action", "quit"));
@@ -274,6 +292,16 @@ public class AgentGameTest {
             }
         }
         return null;
+    }
+
+    /** The first card a library search offers, or null when the prompt is not a search or a card is chosen already. */
+    private static Integer librarySearch(final JsonObject g) {
+        if (!g.has("selection") || !g.getAsJsonObject("selection").getAsJsonArray("chosen").isEmpty()) {
+            return null;
+        }
+        final JsonArray cards = g.getAsJsonObject("selection").getAsJsonArray("cards");
+        final JsonObject first = cards.isEmpty() ? null : cards.get(0).getAsJsonObject();
+        return first != null && "Library".equals(RiggedMatch.str(first.get("zone"))) ? first.get("id").getAsInt() : null;
     }
 
     private static JsonObject byId(final JsonArray cards, final int id) {
