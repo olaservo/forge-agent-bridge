@@ -186,6 +186,12 @@ public final class AgentBridge {
                 }
                 return session.buildDeck(main, lands, optStr(body, "landSet"));
             }
+            case "GET /table":
+                return session.table().view();
+            case "POST /table/act":
+                str(body, "action", null);
+                str(body, "at", null);
+                return session.table().act(body);
             case "GET /game":
                 return session.gameSnapshot(true);
             case "GET /game/log":
