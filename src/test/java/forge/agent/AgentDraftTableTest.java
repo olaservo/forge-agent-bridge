@@ -38,6 +38,7 @@ import forge.agent.TableDraft.Move;
 import forge.gamemodes.net.EventFormat;
 import forge.gamemodes.net.server.ServerGameLobby;
 import forge.item.PaperCard;
+import forge.model.FModel;
 
 /** Drafts on a web page: the rules of each format, the page's routes, the bridge's, and {@link MatchHost} from the lobby to the match. */
 public class AgentDraftTableTest {
@@ -305,6 +306,22 @@ public class AgentDraftTableTest {
     }
 
     @Test
+    public void twoPrintingsOfACardAreEnoughForBothToGlideTo() {
+        final List<PaperCard> c = new ArrayList<>(cards(8));
+        final List<PaperCard> bolts = FModel.getMagicDb().getCommonCards().getAllCards("Lightning Bolt");
+        final PaperCard other = bolts.stream().filter(b -> !b.equals(bolts.get(0))).findFirst().orElseThrow();
+        c.set(0, bolts.get(0));
+        c.set(1, other);
+        final GlideDraft draft = new GlideDraft(c);
+        draft.act(0, move("pick", bolts.get(0)));
+        draft.act(1, move("pick", bolts.get(0)));
+        assertEquals(names(draft.pool(0)), List.of("Lightning Bolt"));
+        assertEquals(names(draft.pool(1)), List.of("Lightning Bolt"));
+        assertNotEquals(draft.pool(0).get(0), draft.pool(1).get(0), "each has a printing of their own");
+        assertEquals(draft.at(0), "2:1");
+    }
+
+    @Test
     public void priorityDecidesWhenBothGlideToTheSameCard() {
         final List<PaperCard> c = cards(8);
         final GlideDraft draft = new GlideDraft(c);
@@ -456,6 +473,30 @@ public class AgentDraftTableTest {
         assertTrue(act(first, "row 1", "1:2", 400).get("error").getAsString().contains("is not one of"));
         assertEquals(send(request(first, "/act").POST(HttpRequest.BodyPublishers.ofString("row 1")).build(), 400).keySet(), Set.of("error"));
         assertEquals(state(first, 200).get("at").getAsString(), "1:2");
+    }
+
+    /** A page that waits as its slot goes to another player must not be shown what that player sees. */
+    @Test(timeOut = 30_000)
+    public void aRequestThatWaitsWithAnOldCodeIsRefused() throws Exception {
+        table = DraftTable.open(TableDraft.Format.GRID, new GridDraft(cards(18)), CUBE, "Grid draft. Rules.", 0);
+        final Page left = page(table.linkFor(0, null));
+        table.linkFor(1, null);
+        final long revision = state(left, 200).get("revision").getAsLong();
+        final CompletableFuture<HttpResponse<String>> waiting = http.sendAsync(
+                request(left, "/state?after=" + revision).GET().build(), HttpResponse.BodyHandlers.ofString());
+        assertThrows(java.util.concurrent.TimeoutException.class, () -> waiting.get(1, TimeUnit.SECONDS));
+        final Page next = page(table.linkFor(0, null));
+        assertEquals(waiting.get(10, TimeUnit.SECONDS).statusCode(), 401);
+        table.start(Map.of(0, 1, 1, 0), List.of("Second", "First"));
+        assertTrue(state(next, 200).get("started").getAsBoolean());
+        assertEquals(act(left, "row 1", "1:1", 401).keySet(), Set.of("error"));
+    }
+
+    @Test
+    public void thePagesPortIsNotABridgesOwn() {
+        assertEquals(MatchHost.tablePort(36760), 36761);
+        assertEquals(MatchHost.tablePort(36743), 36745);
+        assertEquals(MatchHost.tablePort(65535), 0);
     }
 
     @Test(timeOut = 30_000)

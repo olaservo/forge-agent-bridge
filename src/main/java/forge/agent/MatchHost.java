@@ -486,11 +486,17 @@ public final class MatchHost {
     private void openTable() {
         final SequenceDraft.Deal deal = SequenceDraft.deal(event.table.title, event.table.cards, event.answers.get(0));
         try {
-            table = DraftTable.open(event.table, event.table.deal(deal.cards()), deal.cube(), event.rulesLine(), port + 1);
+            table = DraftTable.open(event.table, event.table.deal(deal.cards()), deal.cube(), event.rulesLine(), tablePort(port));
         } catch (final IOException e) {
             throw new IllegalArgumentException("the draft's page could not be served: " + e.getMessage(), e);
         }
         lobby.getCurrentEvent().setProductDescription(SequenceDraft.DESCRIBED + event.table.title + ": " + deal.cube());
+    }
+
+    /** The port after the host's. Not the one a bridge on this machine takes when it is given none, and 0, which is any free port, past the last. */
+    static int tablePort(final int hostPort) {
+        final int next = hostPort + 1 == AgentMain.DEFAULT_PORT ? hostPort + 2 : hostPort + 1;
+        return next > 65535 ? 0 : next;
     }
 
     /**
@@ -783,13 +789,8 @@ public final class MatchHost {
         }
     }
 
-    /**
-     * Runs the event: waits until every open slot is taken and ready, starts it as the desktop host's Start
-     * Event button does (CLobby.startEvent), and returns once each seat has its pool.
-     */
-    private void runEvent() throws InterruptedException {
-        final NetworkEvent e = lobby.getCurrentEvent();
-        final String what = event.isDraft() ? "draft" : "sealed event";
+    /** Returns when every open slot is taken and ready and the players have had notice that the event starts, or the host is stopped. */
+    private void gatherPlayers(final String what) throws InterruptedException {
         while (!stopped) {
             tellJoiners();
             if (!everySlotTaken() || lobby.findFirstUnreadySlot() != null) {
@@ -804,6 +805,16 @@ public final class MatchHost {
                 break;
             }
         }
+    }
+
+    /**
+     * Runs the event: waits until every open slot is taken and ready, starts it as the desktop host's Start
+     * Event button does (CLobby.startEvent), and returns once each seat has its pool.
+     */
+    private void runEvent() throws InterruptedException {
+        final NetworkEvent e = lobby.getCurrentEvent();
+        final String what = event.isDraft() ? "draft" : "sealed event";
+        gatherPlayers(what);
         if (stopped) {
             return;
         }
@@ -817,6 +828,13 @@ public final class MatchHost {
         }
         final Map<Integer, Deck> aiDecks = new HashMap<>();
         if (event.table != null) {
+            while (!stopped && !seatTable(e)) {
+                say("A player left as the draft was starting. It starts when every seat is taken and ready again.");
+                gatherPlayers(what);
+            }
+            if (stopped) {
+                return;
+            }
             runTable(e);
             if (stopped) {
                 return;
@@ -1024,13 +1042,28 @@ public final class MatchHost {
     }
 
     /**
-     * Runs a draft on its page: seats the two players at random, waits for the last move, and sends each player the
-     * pool as Forge sends one. A player whose connection to the lobby is gone then has the event's grace to return.
+     * Seats the two players at random. Forge keeps the slot of a player who drops from the phase DRAFTING on, and
+     * opens it for one who dropped before, which can be as this runs. False when that has happened: the seat is
+     * then nobody's, or the next player's, who was told another code.
      */
-    private void runTable(final NetworkEvent e) throws InterruptedException {
+    private boolean seatTable(final NetworkEvent e) throws InterruptedException {
+        opened.clear();
         lobby.populateParticipants();
         lobby.shuffleSeatPositions();
         e.setPhase(EventPhase.DRAFTING);
+        Thread.sleep(POLL_MILLIS);
+        if (e.getParticipants().size() == 2 && opened.isEmpty() && everySlotTaken()) {
+            return true;
+        }
+        e.setPhase(EventPhase.LOBBY_GATHER);
+        return false;
+    }
+
+    /**
+     * Runs a draft on its page once the players are seated: waits for the last move, and sends each player the pool
+     * as Forge sends one. A player whose connection to the lobby is gone then has the event's grace to return.
+     */
+    private void runTable(final NetworkEvent e) throws InterruptedException {
         final Map<Integer, Integer> seatOfSlot = new HashMap<>();
         final String[] names = new String[2];
         for (final EventParticipant p : e.getParticipants()) {
@@ -1052,6 +1085,8 @@ public final class MatchHost {
                 waiting = true;
                 say("The last card is drafted. The pools go out when both players are connected to this lobby, or in " + event.grace + " seconds.");
             }
+            // A bridge that comes back takes the event's notice as the sign that it is seated.
+            tellJoiners();
             Thread.sleep(POLL_MILLIS);
         }
         if (stopped) {
@@ -1067,13 +1102,21 @@ public final class MatchHost {
             if (client != null) {
                 client.send(new ReceiveEventPoolEvent(e.getEventId(), pool));
             } else {
+                // With the lobby listener, as in poolWentToNobody.
+                synchronized (undelivered) {
+                    if (lobby.getSlot(slot).getType() == LobbySlotType.REMOTE) {
+                        undelivered.put(slot, new Missed(pool, lobby.getSlot(slot).getName()));
+                    }
+                }
                 log("slot " + slot + ", " + p.getName() + ", is not connected and was not sent the pool");
             }
         }
         // As after a draft in Forge: from here a player who leaves frees the slot.
         e.setPhase(EventPhase.POOL_DISTRIBUTION);
+        deliverMissedPools();
         freeAbsentPlayers();
         Thread.sleep(POLL_MILLIS);
+        deliverMissedPools();
         freeAbsentPlayers();
         unreadyPlayers();
     }

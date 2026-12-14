@@ -92,12 +92,14 @@ final class GlideDraft extends TableDraft {
         if (chosen[1 - seat] == null) {
             return;
         }
-        // Copies of a card are equal.
-        final boolean clash = chosen[0].equals(chosen[1]) && table.stream().filter(chosen[0]::equals).count() < 2;
+        // A seat chooses by name, and two copies can be different printings.
+        final String name = chosen[0].getName();
+        final boolean same = name.equals(chosen[1].getName());
+        final boolean clash = same && table.stream().filter(c -> c.getName().equals(name)).count() < 2;
         final int first = priority;
         take(first, chosen[first]);
         if (!clash) {
-            take(1 - first, chosen[1 - first]);
+            take(1 - first, same ? named(table, List.of(name), "the table").get(0) : chosen[1 - first]);
             nextRound();
             return;
         }
