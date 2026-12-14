@@ -108,7 +108,7 @@ final class HostEvent {
                 }
                 format = "--draft".equals(args[i]) ? EventFormat.BOOSTER_DRAFT : EventFormat.SEALED;
             } else if ("--variant".equals(args[i]) && i + 1 == args.length) {
-                throw new IllegalArgumentException("--variant takes a name: rochester, glimpse, double-rochester, pancake, " + TableDraft.Format.options());
+                throw new IllegalArgumentException("--variant takes a name: " + SequenceDraft.Variant.options());
             } else if (i + 1 < args.length) {
                 switch (args[i]) {
                     case "--pool" -> pool = args[++i];

@@ -166,7 +166,7 @@ public class AgentDraftTableTest {
     @Test
     public void aWinstonPileIsSeenOnlyByTheSeatAtIt() {
         final List<PaperCard> c = cards(10);
-        final PileDraft draft = new PileDraft(c, false);
+        final PileDraft draft = new PileDraft(c);
         assertEquals(draft.at(0), "1:1");
         assertEquals(open(draft, 0, "Pile 1"), List.of(name(c.get(0))));
         assertNull(open(draft, 0, "Pile 2"));
@@ -202,15 +202,58 @@ public class AgentDraftTableTest {
     }
 
     @Test
-    public void winchesterIsWinstonWithOpenPiles() {
+    public void everyWinchesterPileGetsACardAfterOneIsTaken() {
         final List<PaperCard> c = cards(10);
-        final PileDraft draft = new PileDraft(c, true);
+        final OpenPileDraft draft = new OpenPileDraft(c);
         for (int seat = 0; seat < 2; seat++) {
-            assertEquals(open(draft, seat, "Pile 3"), List.of(name(c.get(2))));
+            assertEquals(open(draft, seat, "Pile 4"), List.of(name(c.get(3))));
             assertNull(open(draft, seat, "Stock"));
         }
-        draft.act(0, move("take"));
-        assertEquals(draft.view(1).get("opponentPool"), List.of(c.get(0)));
+        assertNull(draft.at(1));
+        refused(draft, 0, move("pass"));
+        refused(draft, 0, move("pile 5"));
+        draft.act(0, move("pile 3"));
+        assertEquals(draft.view(1).get("opponentPool"), List.of(c.get(2)));
+        assertEquals(open(draft, 1, "Pile 1"), names(List.of(c.get(0), c.get(4))));
+        assertEquals(open(draft, 1, "Pile 3"), List.of(name(c.get(6))), "the pile that was taken gets a card too");
+
+        // The stock has two cards left, for the first two piles. After that the piles run out.
+        draft.act(1, move("pile 1"));
+        assertEquals(open(draft, 0, "Pile 1"), List.of(name(c.get(8))));
+        assertEquals(open(draft, 0, "Pile 2").size(), 3);
+        assertEquals(open(draft, 0, "Pile 4").size(), 2);
+        draft.act(0, move("pile 2"));
+        assertEquals(actions(draft, 1), List.of("pile 1", "pile 3", "pile 4"), "an empty pile is not taken");
+        refused(draft, 1, move("pile 2"));
+        draft.act(1, move("pile 4"));
+        draft.act(0, move("pile 1"));
+        assertFalse(draft.over());
+        draft.act(1, move("pile 3"));
+        assertTrue(draft.over());
+        assertNull(draft.at(0));
+    }
+
+    @Test
+    public void bothSeatsSeeEveryPickOfAnOpenPack() {
+        final List<PaperCard> c = cards(14);
+        final OpenDraft draft = new OpenDraft(c, 7, "ABBAAAA");
+        assertEquals(open(draft, 0, "Pack"), names(c.subList(0, 7)));
+        assertEquals(open(draft, 1, "Pack"), names(c.subList(0, 7)), "the pack lies open to the seat that waits as well");
+        assertNull(draft.at(1));
+        refused(draft, 0, move("pick", c.get(0), c.get(1)));
+        refused(draft, 0, move("pick", c.get(8)));
+        draft.act(0, move("pick", c.get(2)));
+        assertEquals(draft.view(1).get("opponentPool"), List.of(c.get(2)));
+        assertEquals(draft.at(1), "1:2");
+        refused(draft, 1, move("pick", c.get(0)));
+        draft.act(1, move("pick", c.get(0), c.get(6)));
+        assertEquals(names(draft.pool(0)), names(List.of(c.get(2), c.get(1), c.get(3), c.get(4), c.get(5))), "the last four need no pick");
+        assertEquals(draft.at(1), "2:1", "the seat that picks first changes with each pack");
+        draft.act(1, move("pick", c.get(7)));
+        draft.act(0, move("pick", c.get(8), c.get(9)));
+        assertTrue(draft.over());
+        assertEquals(draft.pool(0).size(), 7);
+        assertEquals(draft.pool(1).size(), 7);
     }
 
     @Test
@@ -343,9 +386,11 @@ public class AgentDraftTableTest {
                 }
                 final int[] sizes = {draft.pool(0).size(), draft.pool(1).size()};
                 switch (format) {
-                    case WINSTON, WINCHESTER -> assertEquals(sizes[0] + sizes[1], 90);
+                    case WINSTON -> assertEquals(sizes[0] + sizes[1], 90);
+                    case WINCHESTER -> assertEquals(sizes[0] + sizes[1], 80);
+                    case DOUBLE_ROCHESTER -> assertEquals(sizes, new int[] {42, 42}, format.title);
                     case SOLOMON -> assertEquals(sizes[0] + sizes[1], 96);
-                    case BACKDRAFT, GLIDE, SHARED_SEALED -> assertEquals(sizes, new int[] {45, 45}, format.title);
+                    case ROCHESTER, BACKDRAFT, GLIDE, SHARED_SEALED -> assertEquals(sizes, new int[] {45, 45}, format.title);
                     case GRID -> assertTrue(sizes[0] + sizes[1] >= 18 * 5 && sizes[0] + sizes[1] <= 18 * 6);
                     case TWISTED -> assertTrue(sizes[0] + sizes[1] <= 120, Arrays.toString(sizes));
                 }

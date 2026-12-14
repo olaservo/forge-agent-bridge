@@ -55,12 +55,11 @@ public class AgentSequenceDraftTest {
     /** One pack as a seat was sent it. */
     /**
      * A pack's steps as the formats define them, written out apart from SequenceDraft's own table: s is a card kept
-     * by the seat that starts the pack, o one kept by the other seat, and x one the other seat burns.
+     * by the seat that starts the pack and y one it burns, o a card kept by the other seat and x one that seat burns.
      */
     private static final Map<SequenceDraft.Variant, String> STEPS = Map.of(
-            SequenceDraft.Variant.ROCHESTER, "sososososososos",
-            SequenceDraft.Variant.GLIMPSE, "soos",
-            SequenceDraft.Variant.DOUBLE_ROCHESTER, "soossss",
+            SequenceDraft.Variant.GLIMPSE, "syyoxxsyyoxxs",
+            SequenceDraft.Variant.ONE_TWO_ONE, "soos",
             SequenceDraft.Variant.PANCAKE, "sooxxss");
 
     private record Sent(int seat, int packNumber, int packSize, String picked) {
@@ -166,7 +165,7 @@ public class AgentSequenceDraftTest {
                 final JsonObject answer = seats[i].post("/draft/pick", BridgeHttp.body("card", byName ? card : "0", "at", pack.get("at").getAsString()));
                 assertFalse(answer.has("stale"), "the pick is from the waiting pack: " + answer);
                 sent.add(new Sent(draftSeat[i], packNumber, packSize, card));
-                if (steps.charAt(variant.packSize - packSize) != 'x') {
+                if ("so".indexOf(steps.charAt(variant.packSize - packSize)) >= 0) {
                     kept.get(i).add(card);
                 }
                 picked = true;
@@ -188,7 +187,7 @@ public class AgentSequenceDraftTest {
             final int starter = pack % 2;
             assertEquals(s.packNumber(), pack + 1, "pack number at pick " + n + ": " + s);
             assertEquals(s.packSize(), variant.packSize - step, "cards in the pack at pick " + n + ": " + s);
-            assertEquals(s.seat(), steps.charAt(step) == 's' ? starter : 1 - starter, "the seat at pick " + n + ": " + s);
+            assertEquals(s.seat(), "sy".indexOf(steps.charAt(step)) >= 0 ? starter : 1 - starter, "the seat at pick " + n + ": " + s);
         }
 
         // Each pool is the cards that seat picked, without the ones it burned.
@@ -208,7 +207,7 @@ public class AgentSequenceDraftTest {
             assertTrue(tagged, "event tags: " + pool.getAsJsonArray("tags"));
             all.addAll(names);
         }
-        assertEquals(all.size(), variant.packs * steps.replace("x", "").length(), "cards drafted by the two seats");
+        assertEquals(all.size(), variant.packs * steps.replaceAll("[xy]", "").length(), "cards drafted by the two seats");
     }
 
     /**
@@ -223,7 +222,7 @@ public class AgentSequenceDraftTest {
             // A new name each time: a seat that left a draft is kept for a reconnect under its name.
             openLobby(seats, "Round" + round + "Seat");
             lobby.createEvent(EventFormat.BOOSTER_DRAFT);
-            assertTrue(lobby.configureEvent(LimitedPoolType.Custom, SequenceDraft.fromCube(SequenceDraft.Variant.GLIMPSE, CUBE), 0, 0));
+            assertTrue(lobby.configureEvent(LimitedPoolType.Custom, SequenceDraft.fromCube(SequenceDraft.Variant.ONE_TWO_ONE, CUBE), 0, 0));
             assertNotNull(lobby.startDraftEvent());
 
             // The first pack: one seat picks one card, and the other is sent the three that are left.
@@ -262,7 +261,7 @@ public class AgentSequenceDraftTest {
         final BridgeHttp[] seats = {seat(), seat()};
         openLobby(seats, "Clock");
         lobby.createEvent(EventFormat.BOOSTER_DRAFT);
-        assertTrue(lobby.configureEvent(LimitedPoolType.Custom, SequenceDraft.fromCube(SequenceDraft.Variant.GLIMPSE, CUBE), 3, 0));
+        assertTrue(lobby.configureEvent(LimitedPoolType.Custom, SequenceDraft.fromCube(SequenceDraft.Variant.ONE_TWO_ONE, CUBE), 3, 0));
         assertNotNull(lobby.startDraftEvent());
         final BridgeHttp[] second = new BridgeHttp[1];
         AgentGameTest.waitFor("the second seat is sent the pack", 20_000, () -> {
@@ -321,8 +320,8 @@ public class AgentSequenceDraftTest {
     public void aCubeThatIsTooSmallOrUnknownIsRefused() {
         assertThrows(IllegalArgumentException.class, () -> SequenceDraft.fromCube(SequenceDraft.Variant.GLIMPSE, "No Such Cube"));
         assertThrows(IllegalArgumentException.class, () -> new SequenceDraft(SequenceDraft.Variant.GLIMPSE, List.of(), "empty"));
-        assertEquals(SequenceDraft.Variant.named("double rochester"), SequenceDraft.Variant.DOUBLE_ROCHESTER);
-        assertEquals(SequenceDraft.Variant.named("Double-Rochester"), SequenceDraft.Variant.DOUBLE_ROCHESTER);
+        assertEquals(SequenceDraft.Variant.named("1 2 1"), SequenceDraft.Variant.ONE_TWO_ONE);
+        assertEquals(SequenceDraft.Variant.named("1-2-1"), SequenceDraft.Variant.ONE_TWO_ONE);
         assertThrows(IllegalArgumentException.class, () -> SequenceDraft.Variant.named("grid"));
     }
 

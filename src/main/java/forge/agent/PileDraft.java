@@ -9,8 +9,7 @@ import java.util.Map;
 import forge.item.PaperCard;
 
 /**
- * Winston, and Winchester, which is the same with the piles face up. A seat goes through three piles in order and
- * takes one or passes it, which adds a card to it. Passing the last gives the seat the top card of the stock.
+ * Winston. A seat looks at three face-down piles in order and takes one or passes it, which adds a card to it. Passing the last gives the seat the top card of the stock.
  *
  * <p>When the stock runs out, piles that are taken stay empty and are gone past, and the draft ends with the last
  * pile. So that a turn always gives a card, the last pile that is left cannot be passed unless the stock has a card
@@ -20,15 +19,13 @@ final class PileDraft extends TableDraft {
 
     private static final int PILES = 3;
 
-    private final boolean faceUp;
     private final Deque<PaperCard> stock;
     private final List<List<PaperCard>> piles = new ArrayList<>();
     private int turn = 1;
     /** The pile the seat is at. */
     private int pile;
 
-    PileDraft(final List<PaperCard> cards, final boolean faceUp) {
-        this.faceUp = faceUp;
+    PileDraft(final List<PaperCard> cards) {
         this.stock = new ArrayDeque<>(cards);
         for (int i = 0; i < PILES; i++) {
             piles.add(new ArrayList<>(List.of(stock.pop())));
@@ -63,7 +60,7 @@ final class PileDraft extends TableDraft {
     List<Map<String, Object>> zones(final int seat) {
         final List<Map<String, Object>> out = new ArrayList<>();
         for (int i = 0; i < PILES; i++) {
-            final boolean seen = faceUp || (at(seat) != null && i == pile);
+            final boolean seen = at(seat) != null && i == pile;
             out.add(seen ? zone("Pile " + (i + 1), piles.get(i)) : faceDown("Pile " + (i + 1), piles.get(i).size()));
         }
         out.add(faceDown("Stock", stock.size()));
@@ -102,14 +99,8 @@ final class PileDraft extends TableDraft {
         final List<PaperCard> here = piles.get(pile);
         final int size = here.size();
         if ("take".equals(move.action())) {
-            final String own = "took pile " + (pile + 1) + ": " + names(here);
-            if (faceUp) {
-                takeSeen(seat, here);
-                record(round, seat, own);
-            } else {
-                takeUnseen(seat, here);
-                record(round, seat, own, "took pile " + (pile + 1) + ", " + count(size));
-            }
+            takeUnseen(seat, here);
+            record(round, seat, "took pile " + (pile + 1) + ": " + names(here), "took pile " + (pile + 1) + ", " + count(size));
             here.clear();
             if (!stock.isEmpty()) {
                 here.add(stock.pop());

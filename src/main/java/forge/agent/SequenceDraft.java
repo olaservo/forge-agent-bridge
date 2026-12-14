@@ -4,12 +4,14 @@ import java.io.File;
 import java.lang.reflect.Field;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Deque;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 import forge.card.ColorSet;
 import forge.card.MagicColor;
@@ -31,7 +33,7 @@ import forge.util.FileUtil;
 import forge.util.MyRandom;
 
 /**
- * A two-player draft from one shared pack at a time: Rochester, Glimpse, Double Rochester or Pancake. Forge's
+ * A two-player draft from one shared pack at a time: Glimpse, 1-2-1 or Pancake. Forge's
  * lobby runs it as it runs a booster draft ({@code ServerGameLobby.configureEvent}, {@code startDraftEvent}), so
  * a seat is sent the pack when it is its turn and answers with one card, and a Forge client or a bridge seat
  * drafts it with no change. The rules are in what this class answers to the lobby's {@code BoosterDraftHost}:
@@ -45,9 +47,8 @@ final class SequenceDraft extends BoosterDraft {
      * it picks it and it is not in its pool. Cards left when the steps run out are drafted by nobody.
      */
     enum Variant {
-        ROCHESTER("Rochester", 15, 6, "ABABABABABABABA"),
-        GLIMPSE("Glimpse", 4, 22, "ABBA"),
-        DOUBLE_ROCHESTER("Double Rochester", 7, 12, "ABBAAAA"),
+        GLIMPSE("Glimpse", 15, 18, "AaaBbbAaaBbbA"),
+        ONE_TWO_ONE("1-2-1", 4, 22, "ABBA"),
         PANCAKE("Pancake", 11, 18, "ABBbbAA");
 
         final String title;
@@ -64,18 +65,23 @@ final class SequenceDraft extends BoosterDraft {
 
         /** The variant of that name, with any case and with spaces, hyphens or underscores between the words. */
         static Variant named(final String name) {
-            final String wanted = name.trim().toUpperCase(Locale.ROOT).replaceAll("[ -]+", "_");
+            final String wanted = name.trim().toLowerCase(Locale.ROOT).replaceAll("[ _]+", "-");
             for (final Variant v : values()) {
-                if (v.name().equals(wanted)) {
+                if (v.option().equals(wanted)) {
                     return v;
                 }
             }
-            throw new IllegalArgumentException("no two-player draft named '" + name + "'. There are: rochester, glimpse, double-rochester, pancake, " + TableDraft.Format.options());
+            throw new IllegalArgumentException("no two-player draft named '" + name + "'. There are: " + options());
         }
 
-        /** The name as an option takes it and the host's event line gives it, such as {@code double-rochester}. */
+        /** The name as an option takes it and the host's event line gives it, such as {@code 1-2-1}. */
         String option() {
-            return name().toLowerCase(Locale.ROOT).replace('_', '-');
+            return title.toLowerCase(Locale.ROOT).replace(' ', '-');
+        }
+
+        /** The names of all two-player drafts as {@code --variant} takes them, with those of the draft page. */
+        static String options() {
+            return Arrays.stream(values()).map(Variant::option).collect(Collectors.joining(", ")) + ", " + TableDraft.Format.options();
         }
 
         /** How many cards a full draft takes. */

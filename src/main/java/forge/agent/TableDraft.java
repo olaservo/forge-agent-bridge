@@ -12,8 +12,8 @@ import java.util.stream.Collectors;
 import forge.item.PaperCard;
 
 /**
- * A two-player draft whose moves are not picks of one card from a pack, such as taking a row of a grid. Forge's
- * draft screen has no way to make them, so {@link DraftTable} shows the draft on a web page. Seats are 0 and 1.
+ * A two-player draft that Forge's draft screen cannot run: its moves are not picks of one card from a pack, such as
+ * taking a row of a grid, or both seats see every pick. {@link DraftTable} shows the draft on a web page. Seats are 0 and 1.
  * A draft is not thread-safe: the table calls it holding a lock.
  *
  * <p>What a seat may see is decided in {@link #view}, from the zones a format gives for that seat.
@@ -22,9 +22,11 @@ abstract class TableDraft {
 
     /** The formats, with the number of cards each deals from a cube. Their rules in words are not here: see {@link HostEvent#rulesLine}. */
     enum Format {
+        ROCHESTER("Rochester", 90, cards -> new OpenDraft(cards, 15, "ABABABABABABABA")),
+        DOUBLE_ROCHESTER("Double Rochester", 84, cards -> new OpenDraft(cards, 7, "ABBAAAA")),
         GRID("Grid", 162, GridDraft::new),
-        WINSTON("Winston", 90, cards -> new PileDraft(cards, false)),
-        WINCHESTER("Winchester", 90, cards -> new PileDraft(cards, true)),
+        WINSTON("Winston", 90, PileDraft::new),
+        WINCHESTER("Winchester", 80, OpenPileDraft::new),
         SOLOMON("Solomon", 96, SplitDraft::new),
         BACKDRAFT("Backdraft", 90, BackDraft::new),
         GLIDE("Glide", 90, GlideDraft::new),

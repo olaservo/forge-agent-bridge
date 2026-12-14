@@ -341,20 +341,20 @@ public class AgentHostedEventTest {
     }
 
     /**
-     * A two-player draft from one pack at a time: one seat and one Forge AI seat draft Glimpse from a cube, and
+     * A two-player draft from one pack at a time: one seat and one Forge AI seat draft 1-2-1 from a cube, and
      * play the match with the decks they build.
      */
     @Test(timeOut = 300_000)
-    public void aSeatDraftsGlimpseAgainstTheHostsAi() throws Exception {
-        host(2, 1, new HostEvent(EventFormat.BOOSTER_DRAFT, "cube", List.of("Cube Tutor 720"), null, 2, 0, 0, SequenceDraft.Variant.GLIMPSE));
-        assertTrue(host.eventLine().matches("MATCH_HOST_EVENT format=draft id=\\w+ pod=2 timer=0 variant=glimpse product=Two-player draft, Glimpse: Cube Tutor 720"), host.eventLine());
+    public void aSeatDraftsAgainstTheHostsAi() throws Exception {
+        host(2, 1, new HostEvent(EventFormat.BOOSTER_DRAFT, "cube", List.of("Cube Tutor 720"), null, 2, 0, 0, SequenceDraft.Variant.ONE_TWO_ONE));
+        assertTrue(host.eventLine().matches("MATCH_HOST_EVENT format=draft id=\\w+ pod=2 timer=0 variant=1-2-1 product=Two-player draft, 1-2-1: Cube Tutor 720"), host.eventLine());
         final BridgeHttp seat = seat();
-        seat.post("/sit", BridgeHttp.body("port", hostPort, "name", "GlimpseBot"));
+        seat.post("/sit", BridgeHttp.body("port", hostPort, "name", "OneTwoOneBot"));
         AgentGameTest.waitFor("the seat is told the rules of the draft", 10_000,
-                () -> chat(seat).contains("This lobby hosts a two-player draft") && chat(seat).contains("Glimpse draft, 22 packs of 4 cards"));
+                () -> chat(seat).contains("This lobby hosts a two-player draft") && chat(seat).contains("1-2-1 draft, 22 packs of 4 cards"));
         final String notice = seat.get("/status").getAsJsonObject("lobby").getAsJsonObject("event").get("notice").getAsString();
-        assertTrue(notice.startsWith("This lobby hosts a two-player draft from the cube Cube Tutor 720. ") && notice.contains("Glimpse draft, 22 packs of 4 cards"), notice);
-        assertEquals(seat.get("/status").getAsJsonObject("lobby").getAsJsonObject("event").get("product").getAsString(), "Two-player draft, Glimpse: Cube Tutor 720");
+        assertTrue(notice.startsWith("This lobby hosts a two-player draft from the cube Cube Tutor 720. ") && notice.contains("1-2-1 draft, 22 packs of 4 cards"), notice);
+        assertEquals(seat.get("/status").getAsJsonObject("lobby").getAsJsonObject("event").get("product").getAsString(), "Two-player draft, 1-2-1: Cube Tutor 720");
         seat.post("/lobby/ready", BridgeHttp.body("ready", true));
         assertEquals(draft(seat), 44, "two cards from each of 22 packs");
         assertEquals(seat.get("/draft/pool").get("size").getAsInt(), 44);
@@ -652,7 +652,7 @@ public class AgentHostedEventTest {
                 new String[] {"--draft", "--cube", "Best of Innistrad", "--variant", "glimpse", "--pod", "4"},
                 new String[] {"--draft", "--cube", "Best of Innistrad", "--variant", "pancake", "--timer", "30"},
                 new String[] {"--draft", "--cube", "Best of Innistrad", "--variant", "glimpse", "--timer", "30"},
-                new String[] {"--draft", "--cube", "Best of Innistrad", "--variant", "double-rochester", "--timer", "30"},
+                new String[] {"--draft", "--cube", "Best of Innistrad", "--variant", "1-2-1", "--timer", "30"},
                 new String[] {"--draft", "--cube", "Best of Innistrad", "--variant", "rochester", "--timer", "30"},
                 new String[] {"--draft", "--cube", "Best of Innistrad", "--variant", "nothing"})) {
             try {
