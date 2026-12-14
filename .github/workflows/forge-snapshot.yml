@@ -61,7 +61,9 @@ jobs:
           echo "FORGE_API=$api" >> "$GITHUB_ENV"
           mvn -B package -Dforge.api="$api" -Dforge.jar="$FORGE_JAR"
           for jar in target/forge-agent-bridge-*.jar; do cp "$jar" "$RUNNER_TEMP/kept/$(basename "$jar" .jar)-forge-$VERSION.jar"; done
+      # Ends a hung run before the job's own limit, which would count as cancelled and not as failed.
       - name: Test
+        timeout-minutes: 60
         run: mvn -B test -DskipTests=false -Dforge.api="$FORGE_API" -Dforge.jar="$FORGE_JAR" -Dforge.home="$FORGE_HOME"
       - name: Keep the bridge built for it
         uses: actions/upload-artifact@v7

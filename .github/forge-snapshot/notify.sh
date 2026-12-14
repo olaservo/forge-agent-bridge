@@ -15,9 +15,9 @@ if [ "$RESULT" = success ] || [ "$RESULT" = failure ]; then
   last=$(grep -o '<!-- forge-snapshot:[a-z]* -->' <<< "$comments" | tail -1 || true)
   marker="<!-- forge-snapshot:$RESULT -->"
   if [ "$RESULT" = failure ] && [ "$last" != "$marker" ]; then
-    comment "The bridge fails against Forge ${VERSION:-snapshot}. [Run]($run)."$'\n\n'"$marker"
+    comment "The daily run failed, on Forge ${VERSION:-snapshot}. [Run]($run)."$'\n\n'"$marker"
   elif [ "$RESULT" = success ] && [ "$last" = '<!-- forge-snapshot:failure -->' ]; then
-    comment "The bridge passes again, against Forge $VERSION. [Run]($run) with the jar."$'\n\n'"$marker"
+    comment "The daily run passes again, on Forge $VERSION. [Run]($run) with the jar."$'\n\n'"$marker"
   fi
 fi
 
