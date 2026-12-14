@@ -35,7 +35,7 @@ jobs:
           cache: maven
           cache-dependency-path: |
             pom.xml
-            .github/workflows/ci.yml
+            .github/maven-cache-version
       - name: Download the snapshot
         id: download
         env:

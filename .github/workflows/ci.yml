@@ -31,7 +31,7 @@ jobs:
           cache: maven
           cache-dependency-path: |
             pom.xml
-            .github/workflows/ci.yml
+            .github/maven-cache-version
       - name: Choose the Forge build
         id: version
         env:
