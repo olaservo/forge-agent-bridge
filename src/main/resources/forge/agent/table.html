@@ -34,6 +34,10 @@
   #table.grid { --w: min(calc((100vh - 230px) / 3 * 5 / 7), calc((100vw - 440px) / 3), 250px); display: grid; grid-template-columns: 84px repeat(3, var(--w)); gap: 8px; }
   .row { align-self: center; }
   #table.zones { display: flex; flex-wrap: wrap; gap: 14px 24px; }
+  /* Four piles side by side. The cards of a pile overlap, so that each shows its name. */
+  #table.piles { --w: min(calc((100vw - 400px) / 4), 230px); display: grid; grid-template-columns: repeat(4, var(--w)); gap: 12px; align-items: start; }
+  .pile button { width: 100%; margin-bottom: 8px; }
+  .pile .card + .card { margin-top: calc(var(--w) * -1.2); }
   .cards { display: flex; flex-wrap: wrap; gap: 8px; }
   .zone { --w: 200px; }
   .zone.some { --w: 150px; }
@@ -61,6 +65,7 @@
     main { grid-template-columns: minmax(0, 1fr); }
     aside { max-height: none; }
     #table.grid { --w: min(calc((100vw - 130px) / 3), 250px); grid-template-columns: 66px repeat(3, var(--w)); }
+    #table.piles { --w: calc((100vw - 70px) / 4); }
     .zone, .zone.some, .zone.many { --w: min(calc((100vw - 60px) / 3), 150px); }
   }
 </style>
@@ -327,10 +332,29 @@ function zoneElement(zone) {
   return box;
 }
 
+/** The open piles of Winchester, each with the button that takes it. */
+function drawPiles() {
+  $("table").className = "piles";
+  $("table").replaceChildren(...state.zones.filter((z) => z.cards).map((zone) => {
+    const box = make("section", undefined, "pile");
+    const action = zone.name.toLowerCase();
+    const b = make("button", zone.size ? "Take " + action + " (" + zone.size + ")" : zone.name + " is empty");
+    b.disabled = sending || !state.moves.some((m) => m.action === action);
+    b.onclick = () => send({ action });
+    box.append(b, ...zone.cards.map((card) => cardElement(card)));
+    return box;
+  }));
+  $("moves").replaceChildren();
+}
+
 function drawTable() {
   $("prompt").textContent = state.prompt;
   if (state.variant === "grid") {
     drawGrid();
+    return;
+  }
+  if (state.variant === "winchester") {
+    drawPiles();
     return;
   }
   $("table").className = "zones";
