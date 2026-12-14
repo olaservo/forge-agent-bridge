@@ -81,7 +81,10 @@ final class TableSeat {
                     // The host has made a new code for the slot, or is another one on the same port.
                     return;
                 }
-                if (res.statusCode() == 200 && take(parse(res))) {
+                if (res.statusCode() != 200) {
+                    throw new IOException("the draft table answered " + res.statusCode());
+                }
+                if (take(parse(res))) {
                     changed.run();
                 }
                 if (isOver()) {

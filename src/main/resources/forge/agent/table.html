@@ -208,7 +208,11 @@ function limitOf(zone) {
   return Math.max(0, ...state.moves.map((m) => (zone === POOL ? m.give ?? 0 : m.from === zone ? m.max : 0)));
 }
 
-function selectable(element, zone, index) {
+/** Whether the last press was with a mouse. A finger cannot rest on a card to see it large. */
+let mouse = true;
+addEventListener("pointerdown", (e) => { mouse = e.pointerType === "mouse"; }, true);
+
+function selectable(element, zone, index, card) {
   const limit = limitOf(zone);
   if (!limit) return;
   const chosen = chosenIn(zone);
@@ -231,7 +235,13 @@ function selectable(element, zone, index) {
     const scrolled = document.querySelector("aside").scrollTop;
     draw();
     document.querySelector("aside").scrollTop = scrolled;
-    [...document.querySelectorAll("[data-place]")].find((e) => e.dataset.place === zone + ":" + index)?.focus({ preventScroll: true });
+    const drawn = [...document.querySelectorAll("[data-place]")].find((e) => e.dataset.place === zone + ":" + index);
+    drawn?.focus({ preventScroll: true });
+    // A tap that selects a card also shows it large, and the tap that takes it out again hides it.
+    if (!mouse) {
+      if (drawn && next.has(index)) preview(drawn, card);
+      else hidePreview();
+    }
   };
   element.onkeydown = (e) => {
     if (e.key === " " || e.key === "Enter") {
@@ -323,7 +333,7 @@ function zoneElement(zone) {
     const order = zone.size > 8 ? sorted(zone.cards) : zone.cards.map((card, index) => ({ card, index }));
     for (const { card, index } of order) {
       const e = cardElement(card);
-      selectable(e, zone.name, index);
+      selectable(e, zone.name, index, card);
       cards.append(e);
     }
   }
@@ -374,7 +384,7 @@ function drawPool(section, title, cards, total, zone) {
       const item = make("li");
       item.append(make("span", card.name), make("span", costOf(card), "dim"));
       showsPreview(item, card);
-      if (zone) selectable(item, zone, index);
+      if (zone) selectable(item, zone, index, card);
       list.append(item);
     }
     parts.push(list);

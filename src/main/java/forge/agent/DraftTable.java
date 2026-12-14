@@ -115,6 +115,8 @@ final class DraftTable {
                 code.append(CODE_LETTERS.charAt(random.nextInt(CODE_LETTERS.length())));
             }
             codes.put(slot, code.toString());
+            // A request that waits with the old code is answered that it has none.
+            notifyAll();
         }
         return "http://" + addressFor(player) + ":" + port() + "/#" + codes.get(slot);
     }
@@ -166,7 +168,7 @@ final class DraftTable {
     }
 
     private void handle(final HttpExchange ex) throws IOException {
-        try (ex) {
+        try {
             final String path = ex.getRequestURI().getPath();
             final String method = ex.getRequestMethod();
             if ("/".equals(path) && "GET".equals(method)) {
@@ -184,9 +186,14 @@ final class DraftTable {
             }
             final Integer slot = slotOf(ex);
             if (slot == null) {
-                json(ex, 401, Map.of("error", "No seat has this code. The host sends each player theirs in the Forge lobby's chat."));
+                refuse(ex);
             } else if (state) {
-                json(ex, 200, state(slot, ex.getRequestURI().getQuery()));
+                final Map<String, Object> seen = state(ex, slot);
+                if (seen == null) {
+                    refuse(ex);
+                } else {
+                    json(ex, 200, seen);
+                }
             } else {
                 act(ex, slot);
             }
@@ -195,7 +202,14 @@ final class DraftTable {
         } catch (final RuntimeException e) {
             e.printStackTrace();
             json(ex, 500, Map.of("error", e.toString()));
+        } finally {
+            // Not before the answer to an exception.
+            ex.close();
         }
+    }
+
+    private void refuse(final HttpExchange ex) throws IOException {
+        json(ex, 401, Map.of("error", "No seat has this code. The host sends each player theirs in the Forge lobby's chat."));
     }
 
     private synchronized Integer slotOf(final HttpExchange ex) {
@@ -208,15 +222,17 @@ final class DraftTable {
         return null;
     }
 
-    private synchronized Map<String, Object> state(final int slot, final String query) throws InterruptedException {
+    /** Null when the slot had a new code made while the request waited. */
+    private synchronized Map<String, Object> state(final HttpExchange ex, final Integer slot) throws InterruptedException {
+        final String query = ex.getRequestURI().getQuery();
         if (query != null && query.matches("after=\\d{1,18}")) {
             final long after = Long.parseLong(query.substring("after=".length()));
             final long until = System.nanoTime() + WAIT_MILLIS * 1_000_000;
-            for (long left = WAIT_MILLIS; revision == after && !stopped && left > 0; left = (until - System.nanoTime()) / 1_000_000) {
+            for (long left = WAIT_MILLIS; revision == after && !stopped && left > 0 && slot.equals(slotOf(ex)); left = (until - System.nanoTime()) / 1_000_000) {
                 wait(left);
             }
         }
-        return view(slot);
+        return slot.equals(slotOf(ex)) ? view(slot) : null;
     }
 
     /** Called holding the lock. */
@@ -240,7 +256,7 @@ final class DraftTable {
         return m;
     }
 
-    private void act(final HttpExchange ex, final int slot) throws IOException {
+    private void act(final HttpExchange ex, final Integer slot) throws IOException {
         final String body = new String(ex.getRequestBody().readNBytes(MAX_BODY), StandardCharsets.UTF_8);
         TableDraft.Move move = null;
         String at = null;
@@ -258,11 +274,15 @@ final class DraftTable {
             return;
         }
         int status = 200;
-        final Map<String, Object> answer;
+        Map<String, Object> answer = null;
         synchronized (this) {
+            // The slot can have had a new code made while the body was on its way.
+            final boolean held = slot.equals(slotOf(ex));
             final Integer seat = seats == null ? null : seats.get(slot);
             String problem = null;
-            if (seat == null) {
+            if (!held) {
+                status = 401;
+            } else if (seat == null) {
                 problem = "The draft has not started.";
             } else if (draft.at(seat) == null) {
                 problem = draft.over() ? "The draft is over." : "It is not your turn.";
@@ -271,7 +291,7 @@ final class DraftTable {
             }
             if (problem != null) {
                 status = 409;
-            } else {
+            } else if (held) {
                 try {
                     draft.act(seat, move);
                     changed();
@@ -280,12 +300,18 @@ final class DraftTable {
                     status = 400;
                 }
             }
-            answer = view(slot);
-            if (problem != null) {
-                answer.put("error", problem);
+            if (held) {
+                answer = view(slot);
+                if (problem != null) {
+                    answer.put("error", problem);
+                }
             }
         }
-        json(ex, status, answer);
+        if (answer == null) {
+            refuse(ex);
+        } else {
+            json(ex, status, answer);
+        }
     }
 
     /** A list of card names, one entry per copy. Empty when the key is absent. */
