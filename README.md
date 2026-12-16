@@ -32,6 +32,22 @@ This writes `target/forge-agent-bridge-0.1.12.jar`.
 
 That builds for Forge 2.0.17, so far a daily snapshot. For the 2.0.16 release add `-Dforge.api=2.0.16`. The Forge calls that differ between the two are in `src/forge-2.0.16` and `src/forge-2.0.17`.
 
+## Read-only desktop copilot
+
+Launch Forge with the bridge as an optional Java agent to read a human's active network draft or event deck editor. From the Forge folder, with the two matching jars:
+
+```sh
+java -Xmx4096m -Dfile.encoding=UTF-8 -javaagent:/path/to/forge-agent-bridge.jar -jar forge-gui-desktop-2.0.17-SNAPSHOT-jar-with-dependencies.jar
+```
+
+Use private stdin and stdout pipes. The reader prints `COPILOT_EDITOR_READY` at installation and sends Forge logs to stderr. Each line `view` on stdin returns one JSON line on stdout. The reader snapshots the current editor on the Swing thread. It cannot play. It needs no network port, does not modify the Forge jar and does not transform classes. Keep `-jar` to preserve the desktop manifest's module settings.
+
+- `phase=draft` includes the pack and picks as name-to-count maps, pack and pick numbers, counts and card text.
+- `phase=deck` includes the live main deck and sideboard in the same form, including unsaved edits. Only the network event deck folder qualifies.
+- Other screens give `phase=idle`. A failed read gives `phase=error`. The reader follows the active editor of this desktop process. Run it only for the person being advised.
+
+For a two-player browser draft the host's authenticated `GET /copilot` includes `table` during drafting. It is the watched seat's page state without the move token. No player link is required. The existing `watching` field refers to match play. It stays false during drafts and deck editing.
+
 ## Run
 
 From the folder that holds Forge's `res` (in a source checkout, `forge-gui`), with the bridge jar first on the classpath. Use `;` between the jars on Windows and `:` elsewhere.

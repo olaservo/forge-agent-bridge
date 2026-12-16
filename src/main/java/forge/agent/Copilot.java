@@ -51,6 +51,11 @@ final class Copilot {
     private ServerGameLobby lobby;
     private HttpServer http;
     private volatile CopilotGui gui;
+    private volatile DraftTable table;
+
+    void watchTable(final DraftTable draft) {
+        table = draft;
+    }
     private RemoteClient watchedClient;
     /** Why no seat is watched in the game that started last, or null. */
     private volatile String reason;
@@ -176,7 +181,7 @@ final class Copilot {
                     if (client != null) {
                         present.add(client);
                         if (told.add(client)) {
-                            server.sendToSlot(i, new MessageEvent(seat + " has a copilot: an AI assistant that sees " + seat + "'s hand and prompts and can advise " + seat + "."));
+                            server.sendToSlot(i, new MessageEvent(seat + " has a copilot: an AI assistant that sees " + seat + "'s draft table, hand and prompts and can advise " + seat + "."));
                         }
                     }
                 }
@@ -195,12 +200,23 @@ final class Copilot {
     Map<String, Object> view() {
         final Map<String, Object> m = new LinkedHashMap<>();
         final CopilotGui g = gui;
-        final boolean watching = g != null && g.getClient().getGui() == g;
+        // MatchHost also installs a GUI before a draft. That does not make the draft a match.
+        final boolean attached = g != null && g.getClient().getGui() == g;
+        final boolean watching = attached && lobby.getHostedMatch() != null;
         m.put("seat", seat);
         m.put("watching", watching);
         if (watching) {
             m.putAll(g.snapshot());
-        } else if (reason != null && lobby.getHostedMatch() != null) {
+        } else if (attached && table != null && named().size() == 1) {
+            final RemoteClient client = g.getClient();
+            if (client.hasValidSlot() && server.findClientByIndex(client.getIndex()) == client) {
+                final var seen = table.forCopilot(client.getIndex(), seat);
+                if (seen != null) {
+                    m.put("table", seen);
+                }
+            }
+        }
+        if (!watching && reason != null && lobby.getHostedMatch() != null) {
             m.put("reason", reason);
         }
         return m;

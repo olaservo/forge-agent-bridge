@@ -1074,6 +1074,9 @@ public final class MatchHost {
             names[p.getSeatIndex()] = p.getName();
         }
         eventStarted = true;
+        if (copilot != null) {
+            copilot.watchTable(table);
+        }
         table.start(seatOfSlot, List.of(names));
         sendLobby();
         say("The draft has started. Seat 1 is " + names[0] + " and seat 2 is " + names[1] + ". Draft on the web page whose address the host sent you here.");

@@ -538,7 +538,7 @@ public class CopilotHostTest {
 
         assertEquals(count(chat(opponent.http), "has a copilot"), 1, "the opponent was told once: " + chat(opponent.http));
         assertEquals(count(chat(watched.http), "has a copilot"), 1, "the watched seat was told once");
-        final String told = WATCHED + " has a copilot: an AI assistant that sees " + WATCHED + "'s hand and prompts and can advise " + WATCHED + ".";
+        final String told = WATCHED + " has a copilot: an AI assistant that sees " + WATCHED + "'s draft table, hand and prompts and can advise " + WATCHED + ".";
         assertTrue(chat(opponent.http).contains(told), "the line says what the copilot sees: " + chat(opponent.http));
 
         watched.act("concede", null);

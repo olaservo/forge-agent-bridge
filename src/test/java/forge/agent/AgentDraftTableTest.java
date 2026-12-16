@@ -452,6 +452,11 @@ public class AgentDraftTableTest {
         table.start(Map.of(0, 1, 1, 0), List.of("Second", "First"));
         assertEquals(table.linkFor(0, null).substring(table.linkFor(0, null).length() - 8), first.code, "a player who reconnects keeps the code");
         final JsonObject waiting = state(first, 200);
+        assertNull(table.forCopilot(0, "Second"), "another seat's name");
+        assertNull(table.forCopilot(2, "First"), "no such slot");
+        final JsonObject acting = state(second, 200);
+        acting.remove("at");
+        assertEquals(table.forCopilot(1, "Second"), acting, "same visible cards, no move token");
         assertFalse(waiting.get("yourTurn").getAsBoolean());
         assertEquals(waiting.get("you").getAsString(), "First");
         assertTrue(waiting.get("at").isJsonNull());
@@ -509,6 +514,25 @@ public class AgentDraftTableTest {
         final DraftTable other = DraftTable.open(TableDraft.Format.GRID, new GridDraft(cards(9)), CUBE, "Grid draft. Rules.", table.port());
         assertNotEquals(other.port(), table.port(), "a port in use is replaced by a free one");
         other.stop();
+    }
+
+    @Test(timeOut = 300_000)
+    public void copilotWatchesOnlyItsOwnDraftTable() throws Exception {
+        host(TableDraft.Format.GRID, 120);
+        host.copilot = new Copilot("CoachMe", 0, "test");
+        host.copilot.start(lobby);
+        final BridgeHttp a = sit("CoachMe");
+        final BridgeHttp b = sit("OtherSeat");
+        final Page page = pageOf(a);
+        assertFalse(host.copilot.view().containsKey("table"));
+        ready(a);
+        ready(b);
+        AgentGameTest.waitFor("the copilot sees the table", 20_000, () -> host.copilot.view().containsKey("table"));
+        assertEquals(host.copilot.view().get("watching"), false, "drafting is not an active match");
+        final JsonObject expected = state(page, 200);
+        expected.remove("at");
+        assertEquals(host.copilot.view().get("table"), expected);
+        assertFalse(expected.toString().contains(page.code()));
     }
 
     @Test(timeOut = 300_000)

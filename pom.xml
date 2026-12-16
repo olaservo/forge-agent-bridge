@@ -78,6 +78,9 @@
                         <manifest>
                             <mainClass>forge.agent.AgentMain</mainClass>
                         </manifest>
+                        <manifestEntries>
+                            <Premain-Class>forge.agent.DesktopCopilot</Premain-Class>
+                        </manifestEntries>
                     </archive>
                 </configuration>
             </plugin>

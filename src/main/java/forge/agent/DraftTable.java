@@ -236,6 +236,18 @@ final class DraftTable {
     }
 
     /** Called holding the lock. */
+    /** Same serializer and visibility as the player's page. No page code or move token. */
+    synchronized JsonObject forCopilot(final int slot, final String name) {
+        final Integer index = seats == null ? null : seats.get(slot);
+        if (stopped || index == null || draft.over() || !name.equals(names.get(index))
+                || name.equals(names.get(1 - index))) {
+            return null;
+        }
+        final Map<String, Object> state = view(slot);
+        state.remove("at");
+        return gson.toJsonTree(state).getAsJsonObject();
+    }
+
     private Map<String, Object> view(final int slot) {
         final Map<String, Object> m = new LinkedHashMap<>();
         m.put("revision", revision);
