@@ -71,7 +71,7 @@ import forge.util.NameGenerator;
  * of its own on the next port, which {@code --event-id} tells whose decks it takes. Run it like {@link AgentMain}, from the folder that holds Forge's {@code res}:
  * {@code java -cp <this jar><path separator><forge jar> forge.agent.MatchHost [--port N] [--seats N] [--games N] [--ai N] [--ai-deck <file or name>]... [--limited]
  * [--draft | --sealed] [--set CODE | --cube NAME | --pool TYPE] [--choose TEXT]... [--variant NAME] [--pod N] [--timer SECONDS] [--grace SECONDS]
- * [--tables N] [--event-id ID] [--copilot <seat name>] [--copilot-port N] [--exit-with-parent]}.
+ * [--tables N] [--event-id ID] [--copilot <seat name>] [--copilot-port N] [--copilot-session FILE] [--exit-with-parent]}.
  */
 public final class MatchHost {
 
@@ -1074,6 +1074,9 @@ public final class MatchHost {
             names[p.getSeatIndex()] = p.getName();
         }
         eventStarted = true;
+        if (copilot != null) {
+            copilot.watchTable(table);
+        }
         table.start(seatOfSlot, List.of(names));
         sendLobby();
         say("The draft has started. Seat 1 is " + names[0] + " and seat 2 is " + names[1] + ". Draft on the web page whose address the host sent you here.");

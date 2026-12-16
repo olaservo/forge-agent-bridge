@@ -235,6 +235,27 @@ final class DraftTable {
         return slot.equals(slotOf(ex)) ? view(slot) : null;
     }
 
+    /**
+     * The slot's page state for its copilot: the cards the page shows that seat, without its move token. Null
+     * before the draft starts, once it is over or stopped, or when the slot does not draft under {@code name} or
+     * both seats have that name.
+     */
+    synchronized JsonObject forCopilot(final int slot, final String name) {
+        final Integer seat = seats == null ? null : seats.get(slot);
+        if (stopped || seat == null || draft.over() || !name.equals(names.get(seat)) || name.equals(names.get(1 - seat))) {
+            return null;
+        }
+        final Map<String, Object> state = view(slot);
+        state.remove("at");
+        return gson.toJsonTree(state).getAsJsonObject();
+    }
+
+    /** The slot's drafted cards, or null when the slot does not draft at this table. */
+    synchronized List<PaperCard> poolOf(final int slot) {
+        final Integer seat = seats == null ? null : seats.get(slot);
+        return seat == null ? null : draft.pool(seat);
+    }
+
     /** Called holding the lock. */
     private Map<String, Object> view(final int slot) {
         final Map<String, Object> m = new LinkedHashMap<>();

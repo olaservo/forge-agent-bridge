@@ -4,6 +4,10 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.ArrayList;
@@ -18,6 +22,7 @@ import java.util.concurrent.Executors;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonObject;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
@@ -35,6 +40,8 @@ import forge.gamemodes.net.server.ServerGameLobby;
  * no route that acts for the seat. A request needs the token in an {@code Authorization: Bearer} header.
  * The token comes from the environment variable {@value #TOKEN_ENV}. Without one the host makes a random
  * token and prints it nowhere, so nothing can read the port.
+ * With {@code --copilot-session <file>} the host writes the port's address, the token and the seat there, for
+ * an advising client the host does not start, and deletes the file when it stops.
  * Each player in the lobby is told in chat that the seat is watched.
  */
 final class Copilot {
@@ -45,21 +52,31 @@ final class Copilot {
 
     private final String seat;
     private final int requestedPort;
+    private final String tokenText;
     private final byte[] token;
+    private final Path session;
     private final Gson gson = new GsonBuilder().serializeNulls().disableHtmlEscaping().create();
     private final FServerManager server = FServerManager.getInstance();
     private ServerGameLobby lobby;
     private HttpServer http;
     private volatile CopilotGui gui;
+    /** The event's draft at a web page, once it has started, or null. */
+    private volatile DraftTable table;
     private RemoteClient watchedClient;
     /** Why no seat is watched in the game that started last, or null. */
     private volatile String reason;
     private volatile boolean stopped;
 
     Copilot(final String seat, final int port, final String token) {
+        this(seat, port, token, null);
+    }
+
+    Copilot(final String seat, final int port, final String token, final Path session) {
         this.seat = seat;
         this.requestedPort = port;
-        this.token = ("Bearer " + (token == null || token.isBlank() ? randomToken() : token)).getBytes(StandardCharsets.UTF_8);
+        this.tokenText = token == null || token.isBlank() ? randomToken() : token;
+        this.token = ("Bearer " + tokenText).getBytes(StandardCharsets.UTF_8);
+        this.session = session;
     }
 
     private static String randomToken() {
@@ -68,18 +85,24 @@ final class Copilot {
         return HexFormat.of().formatHex(bytes);
     }
 
-    /** The copilot that {@code --copilot <seat name>} and {@code --copilot-port <n>} ask for, or null without the first. */
+    /**
+     * The copilot that {@code --copilot <seat name>}, {@code --copilot-port <n>} and {@code --copilot-session <file>}
+     * ask for, or null without the first.
+     */
     static Copilot fromArgs(final String[] args) {
         String seat = null;
         int port = 0;
+        Path session = null;
         for (int i = 0; i + 1 < args.length; i++) {
             if ("--copilot".equals(args[i])) {
                 seat = args[++i];
             } else if ("--copilot-port".equals(args[i])) {
                 port = Integer.parseInt(args[++i]);
+            } else if ("--copilot-session".equals(args[i])) {
+                session = Path.of(args[++i]).toAbsolutePath();
             }
         }
-        return seat == null ? null : new Copilot(seat, port, System.getenv(TOKEN_ENV));
+        return seat == null ? null : new Copilot(seat, port, System.getenv(TOKEN_ENV), session);
     }
 
     /** Opens the loopback port and starts watching the lobby for the seat. */
@@ -93,16 +116,62 @@ final class Copilot {
         }));
         http.createContext("/", this::handle);
         http.start();
+        if (session != null) {
+            writeSession();
+        }
         final Thread t = new Thread(this::announce, "Copilot-Lobby");
         t.setDaemon(true);
         t.start();
     }
 
     void stop() {
+        if (stopped) {
+            return;
+        }
         stopped = true;
         if (http != null) {
             http.stop(0);
         }
+        if (session != null) {
+            try {
+                // Another host may have written the file since.
+                if (Files.readString(session).equals(sessionText())) {
+                    Files.delete(session);
+                }
+            } catch (final IOException e) {
+                // Gone already.
+            }
+        }
+    }
+
+    /** Called once the port is open: {@code {"url", "token", "seat"}}. */
+    private String sessionText() {
+        final Map<String, Object> m = new LinkedHashMap<>();
+        m.put("url", "http://127.0.0.1:" + port() + "/copilot");
+        m.put("token", tokenText);
+        m.put("seat", seat);
+        return gson.toJson(m);
+    }
+
+    /** Written beside the file and moved over it, so a reader never sees half a file. Readable by this user only on POSIX. */
+    private void writeSession() throws IOException {
+        Files.createDirectories(session.getParent());
+        final Path temp = Files.createTempFile(session.getParent(), ".copilot", ".tmp");
+        try {
+            if (Files.getFileStore(temp).supportsFileAttributeView("posix")) {
+                Files.setPosixFilePermissions(temp, PosixFilePermissions.fromString("rw-------"));
+            }
+            Files.writeString(temp, sessionText());
+            Files.move(temp, session, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } finally {
+            Files.deleteIfExists(temp);
+        }
+        System.err.println("[copilot] session file " + session);
+    }
+
+    /** The event's draft at a web page, from when it starts. */
+    void watchTable(final DraftTable draft) {
+        table = draft;
     }
 
     int port() {
@@ -176,7 +245,7 @@ final class Copilot {
                     if (client != null) {
                         present.add(client);
                         if (told.add(client)) {
-                            server.sendToSlot(i, new MessageEvent(seat + " has a copilot: an AI assistant that sees " + seat + "'s hand and prompts and can advise " + seat + "."));
+                            server.sendToSlot(i, new MessageEvent(seat + " has a copilot: an AI assistant that sees " + seat + "'s packs, picks, deck, hand and prompts and can advise " + seat + "."));
                         }
                     }
                 }
@@ -191,19 +260,49 @@ final class Copilot {
         }
     }
 
-    /** What the watched seat is shown, or only the seat's name while no game has it. */
+    /**
+     * What the watched seat is shown. {@code stage} says where it is: {@code draft} in a draft Forge runs,
+     * {@code table} in a draft at a web page, {@code deck} between the draft and the match, {@code match} in a game.
+     * With none of those, only the seat's name.
+     */
     Map<String, Object> view() {
         final Map<String, Object> m = new LinkedHashMap<>();
         final CopilotGui g = gui;
-        final boolean watching = g != null && g.getClient().getGui() == g;
+        // install() also runs before an event's pools go out, and a GUI on the slot then is not yet a game.
+        final boolean watching = g != null && g.getClient().getGui() == g && lobby.getHostedMatch() != null;
         m.put("seat", seat);
         m.put("watching", watching);
         if (watching) {
+            m.put("stage", "match");
             m.putAll(g.snapshot());
-        } else if (reason != null && lobby.getHostedMatch() != null) {
+            return m;
+        }
+        final Map<String, Object> event = event();
+        if (event != null) {
+            m.putAll(event);
+        }
+        if (reason != null && lobby.getHostedMatch() != null) {
             m.put("reason", reason);
         }
         return m;
+    }
+
+    /** The watched seat's draft or deck, or null outside an event and while two seats have the watched name. */
+    private Map<String, Object> event() {
+        final RemoteClient client = named().size() == 1 ? watched() : null;
+        if (client == null) {
+            return null;
+        }
+        final int slot = client.getIndex();
+        final DraftTable t = table;
+        final JsonObject seen = t == null ? null : t.forCopilot(slot, seat);
+        if (seen != null) {
+            final Map<String, Object> m = new LinkedHashMap<>();
+            m.put("stage", "table");
+            m.put("table", seen);
+            return m;
+        }
+        return CopilotEvent.view(lobby, slot, t == null ? null : t.poolOf(slot));
     }
 
     private void handle(final HttpExchange ex) throws IOException {
