@@ -197,13 +197,18 @@ How it runs:
 `--copilot <seat name>` has the host watch one seat for an agent that advises the player in it. The seat is named by its lobby name. Without the option the host does none of this.
 
 - The host opens a second port on 127.0.0.1, any free one or the one `--copilot-port` gives, and the ready line ends with them: `MATCH_HOST_READY port=36743 games=1 copilotPort=<n> copilot=<seat name>`, with ` ai=N` before them when the host has AI seats.
-- `GET /copilot` on that port returns `seat` and `watching`. During a game it adds what the seat is shown: `prompt`, `promptCount`, `waiting`, `buttons`, `selection`, the `dialog` the game is waiting on, `lastAnswer`, `lastReveal`, the turn, players, zones and stack with the keys of `GET /game`, and `logCount` with the last 40 lines of the game log in `log`. `revision` goes up on each change.
+- `GET /copilot` on that port returns `seat` and `watching`, and `stage` once the seat is in an event or a game. The host reads all of it from its own state, so it holds whatever client the player uses.
+- `stage: "draft"`, in a draft Forge runs: `pack`, the cards in front of the seat as `GET /draft/pack` gives them, `packSize`, `packsWaiting`, and the picks so far as name to count in `picks` with `picksCount`.
+- `stage: "table"`, in a draft at a web page: `table`, what the seat's page shows it, without the token a move needs.
+- `stage: "deck"`, after the draft or in a sealed event: `pool` and `poolCount` after a draft, `ready`, and once the seat is ready the deck it readied with as `main` and `sideboard` with their counts. `cards` has each card named there once. The host never sees edits the player has not readied with, nor a sealed pool before the player readies.
+- `stage: "match"`, during a game, with `watching` true. It adds what the seat is shown: `prompt`, `promptCount`, `waiting`, `buttons`, `selection`, the `dialog` the game is waiting on, `lastAnswer`, `lastReveal`, the turn, players, zones and stack with the keys of `GET /game`, and `logCount` with the last 40 lines of the game log in `log`. `revision` goes up on each change.
 - It lists what that player may see. A card the player may not see has an id and no name, and the other player's hand is a count.
 - The port is read-only. There is no route that acts for the seat.
-- Each player in the lobby gets one chat line: "<name> has a copilot: an AI assistant that sees <name>'s hand and prompts and can advise <name>."
+- Each player in the lobby gets one chat line: "<name> has a copilot: an AI assistant that sees <name>'s packs, picks, deck, hand and prompts and can advise <name>."
 - The watched player is the first one seated under the name. When two seats carry the name at the start of a game, the host watches neither, says so in chat, and `GET /copilot` gives the `reason`.
 - The program that reads this port must not also hold a seat in the game. The host cannot tell which client is the reader's, so the reader has to refuse: forge-mcp-server does.
 - A request needs `Authorization: Bearer <token>`, with the token the host was given in the environment variable `FORGE_COPILOT_TOKEN`. Any other request gets 401. Without the variable the host makes a random token and prints it nowhere, so the port answers nobody.
+- `--copilot-session <file>` writes `{"url", "token", "seat"}` to the file once the port is open, for a reader the host does not start, such as `forge-mcp-server copilot`. The host deletes the file when it stops, unless another host has written it since. On Windows the file is as private as the folder it is in.
 
 ## HTTP API
 

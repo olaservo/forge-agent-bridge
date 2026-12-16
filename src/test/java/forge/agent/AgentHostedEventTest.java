@@ -6,6 +6,8 @@ import static org.testng.Assert.assertNull;
 import static org.testng.Assert.assertTrue;
 
 import java.lang.reflect.Field;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -22,6 +24,7 @@ import org.testng.annotations.Test;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 
 import forge.card.ColorSet;
 import io.netty.channel.Channel;
@@ -448,6 +451,71 @@ public class AgentHostedEventTest {
         AgentGameTest.waitFor("the game ends on the concession", 30_000, () -> seat.get("/game").get("gameOver").getAsBoolean());
         seat.post("/game/act", BridgeHttp.body("action", "quit", "id", null));
         AgentGameTest.waitFor("the host ends the match", 30_000, () -> lobby.getHostedMatch() == null);
+    }
+
+    /**
+     * A copilot on the seat sees, from the host, the pack in front of the seat and its picks, then its pool, then
+     * the deck it readied with, then its game. It writes the address and the token for a client it did not start.
+     */
+    @Test(timeOut = 300_000)
+    public void aCopilotFollowsTheSeatFromItsDraftToItsGame() throws Exception {
+        host(2, 1, new HostEvent(EventFormat.BOOSTER_DRAFT, "cube", List.of("Cube Tutor 720"), null, 2, 0, 0, SequenceDraft.Variant.ONE_TWO_ONE));
+        final Path session = Files.createTempDirectory("copilot").resolve("copilot.json");
+        host.copilot = new Copilot("CoachMe", 0, "test-token", session);
+        host.copilot.start(lobby);
+        final JsonObject written = JsonParser.parseString(Files.readString(session)).getAsJsonObject();
+        assertEquals(written.get("url").getAsString(), "http://127.0.0.1:" + host.copilot.port() + "/copilot");
+        assertEquals(written.get("token").getAsString(), "test-token");
+        assertEquals(written.get("seat").getAsString(), "CoachMe");
+
+        final BridgeHttp seat = seat();
+        seat.post("/sit", BridgeHttp.body("port", hostPort, "name", "CoachMe"));
+        AgentGameTest.waitFor("the seat is in the lobby", 10_000, () -> chat(seat).contains("has a copilot"));
+        assertFalse(host.copilot.view().containsKey("stage"), "nothing to see before the event starts: " + host.copilot.view());
+        seat.post("/lobby/ready", BridgeHttp.body("ready", true));
+
+        AgentGameTest.waitFor("a pack is in front of the seat", 30_000, () -> seat.get("/draft/pack").get("pickPending").getAsBoolean());
+        final Map<String, Object> first = host.copilot.view();
+        assertEquals(first.get("stage"), "draft", first.toString());
+        assertEquals(first.get("watching"), false);
+        assertEquals(names(first.get("pack")), names(seat.get("/draft/pack").get("pack")), "the copilot sees the seat's pack");
+        assertEquals(first.get("picksCount"), 0);
+
+        final JsonObject pack = seat.get("/draft/pack");
+        seat.post("/draft/pick", BridgeHttp.body("card", "0", "at", pack.get("at").getAsString()));
+        AgentGameTest.waitFor("the copilot sees the pick", 10_000, () -> ((Integer) host.copilot.view().get("picksCount")) > 0);
+
+        draft(seat);
+        AgentGameTest.waitFor("the AI slot has the deck it built", 10_000, () -> lobby.getSlot(1).getDeck() != null);
+        AgentGameTest.waitFor("the host unreadies the seat", 10_000, () -> !lobby.getSlot(0).isReady());
+        AgentGameTest.waitFor("the copilot sees the pool", 10_000, () -> "deck".equals(host.copilot.view().get("stage")));
+        final Map<String, Object> pool = host.copilot.view();
+        assertEquals(pool.get("poolCount"), seat.get("/draft/pool").get("size").getAsInt(), pool.toString());
+        assertEquals(pool.get("ready"), false);
+
+        buildDeck(seat);
+        seat.post("/lobby/ready", BridgeHttp.body("ready", true));
+        inGame(seat);
+        final Map<String, Object> game = host.copilot.view();
+        assertEquals(game.get("stage"), "match");
+        assertEquals(game.get("watching"), true);
+
+        seat.post("/game/act", BridgeHttp.body("action", "concede", "id", null));
+        AgentGameTest.waitFor("the game ends on the concession", 30_000, () -> seat.get("/game").get("gameOver").getAsBoolean());
+        seat.post("/game/act", BridgeHttp.body("action", "quit", "id", null));
+        AgentGameTest.waitFor("the host ends the match", 30_000, () -> lobby.getHostedMatch() == null);
+        host.copilot.stop();
+        assertFalse(Files.exists(session), "the session file goes with the host");
+    }
+
+    /** The names of a list of cards, whether from the copilot's view or a seat's answer. */
+    private static List<String> names(final Object cards) {
+        final List<String> out = new ArrayList<>();
+        final JsonArray array = cards instanceof JsonArray a ? a : new com.google.gson.Gson().toJsonTree(cards).getAsJsonArray();
+        for (final JsonElement c : array) {
+            out.add(c.getAsJsonObject().get("name").getAsString());
+        }
+        return out;
     }
 
     /**
