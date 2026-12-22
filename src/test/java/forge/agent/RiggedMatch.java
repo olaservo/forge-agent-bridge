@@ -104,6 +104,11 @@ final class RiggedMatch {
         return new RiggedMatch((Deck) null);
     }
 
+    /** The same, with the host's AI on {@code hostDeck} and not a random one. */
+    static RiggedMatch inLobby(final Deck hostDeck) throws Exception {
+        return new RiggedMatch(hostDeck);
+    }
+
     private RiggedMatch(final Deck hostDeck) throws Exception {
         bridge.start(0);
         http = new BridgeHttp(bridge.port());

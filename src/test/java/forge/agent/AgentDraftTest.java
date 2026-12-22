@@ -52,7 +52,7 @@ import forge.model.FModel;
  */
 public class AgentDraftTest {
 
-    private static final int HOST_PORT = 36799;
+    private static final int HOST_PORT = 26799;
     /** Long enough that no pick in the test runs out. */
     private static final int PICK_TIMER_SECONDS = 120;
     private FServerManager server;
