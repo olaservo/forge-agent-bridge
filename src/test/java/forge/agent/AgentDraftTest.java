@@ -148,7 +148,7 @@ public class AgentDraftTest {
         IBoosterDraft.LAND_SET_CODE[0] = block.getLandSet();
         IBoosterDraft.CUSTOM_RANKINGS_FILE[0] = null;
 
-        lobby.setLimitedMode(true);
+        MatchHost.setLimited(lobby, true);
         lobby.createEvent(EventFormat.BOOSTER_DRAFT);
         assertTrue(lobby.configureEvent(LimitedPoolType.Block, draft, PICK_TIMER_SECONDS, 0));
         final ServerGameLobby.DraftStartResult start = lobby.startDraftEvent();

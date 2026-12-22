@@ -401,7 +401,7 @@ public class AgentSequenceDraftTest {
         while (lobby.getNumberOfSlots() < 2) {
             lobby.addSlot();
         }
-        lobby.setLimitedMode(true);
+        MatchHost.setLimited(lobby, true);
         for (int i = 0; i < seats.length; i++) {
             final BridgeHttp http = seats[i];
             http.post("/connect", BridgeHttp.body("host", "127.0.0.1", "port", port, "name", name + i));

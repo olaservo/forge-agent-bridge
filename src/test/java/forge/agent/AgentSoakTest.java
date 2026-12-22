@@ -154,7 +154,7 @@ public class AgentSoakTest {
                 }
             });
             lobby.getSlot(0).setType(LobbySlotType.AI);
-            lobby.setLimitedMode(true);
+            MatchHost.setLimited(lobby, true);
 
             bridge = new AgentBridge();
             bridge.start(0);

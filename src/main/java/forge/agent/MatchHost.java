@@ -283,8 +283,9 @@ public final class MatchHost {
             System.err.println("[match-host] " + e.getMessage());
             System.exit(2);
             return;
-        } catch (final Exception e) {
+        } catch (final Exception | LinkageError e) {
             // Forge throws the BindException of a port in use undeclared, and its threads would keep the process alive.
+            // A LinkageError means this jar calls something the Forge build beside it does not have.
             System.err.println("[match-host] could not start on port " + port + ": " + e);
             System.exit(1);
             return;
@@ -313,6 +314,23 @@ public final class MatchHost {
             // run() has closed the host. Forge's network threads would keep the process alive.
             System.err.println("[match-host] stopped: " + e);
             System.exit(1);
+        }
+    }
+
+    /**
+     * Sets the lobby to Limited or Constructed. Forge's daily snapshot of 2026-12-22 replaced
+     * {@code setLimitedMode(boolean)} with {@code setLimitedType(GameType)}. Before it Forge started every Limited
+     * match as {@code GameType.Draft}, which this passes. One jar runs on either, so this looks the method up.
+     */
+    static void setLimited(final ServerGameLobby lobby, final boolean limited) {
+        try {
+            try {
+                ServerGameLobby.class.getMethod("setLimitedType", GameType.class).invoke(lobby, limited ? GameType.Draft : null);
+            } catch (final NoSuchMethodException e) {
+                ServerGameLobby.class.getMethod("setLimitedMode", boolean.class).invoke(lobby, limited);
+            }
+        } catch (final ReflectiveOperationException e) {
+            throw new IllegalStateException("this Forge build has no setLimitedType or setLimitedMode on its lobby", e);
         }
     }
 
@@ -403,7 +421,7 @@ public final class MatchHost {
             log("slot " + index + " is Forge AI " + name + (deck == null ? ", which takes part in the event" : " with the deck " + deck.getName() + sources.get(i))
                     + ", AI profile " + (slot.getAiProfile() == null ? profile : slot.getAiProfile()));
         }
-        lobby.setLimitedMode(limited);
+        setLimited(lobby, limited);
         if (deckEvent != null) {
             // Forge's desktop lists an event's decks in a Limited lobby only when the lobby names the event.
             lobby.selectEventForMatch(deckEvent, true);

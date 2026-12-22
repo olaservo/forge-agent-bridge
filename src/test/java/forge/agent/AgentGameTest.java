@@ -93,7 +93,7 @@ public class AgentGameTest {
         hostSlot.setType(LobbySlotType.AI);
         hostSlot.setDeck(RiggedMatch.deck("Host lands", "40 Forest"));
         hostSlot.setIsReady(true);
-        lobby.setLimitedMode(true);
+        MatchHost.setLimited(lobby, true);
 
         bridge = new AgentBridge();
         bridge.start(0);

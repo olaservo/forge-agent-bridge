@@ -125,7 +125,7 @@ public final class DraftHost {
         IBoosterDraft.LAND_SET_CODE[0] = block.getLandSet();
         IBoosterDraft.CUSTOM_RANKINGS_FILE[0] = null;
 
-        lobby.setLimitedMode(true);
+        MatchHost.setLimited(lobby, true);
         final int remoteSeats = seats;
         final String landSet = block.getLandSet() == null ? null : block.getLandSet().getCode();
         final NetworkEvent event;
