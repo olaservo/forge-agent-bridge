@@ -132,7 +132,7 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
 
     /**
      * When the host passes priority for our seat because it has no available actions. Forge's check misses
-     * casts and abilities from the graveyard, so the default is opponents' turns only. See the README.
+     * casts and abilities from the graveyard, so the default is opponents' turns only. See docs/http-api.md.
      */
     static final String AUTO_PASS_OFF = "off";
     static final String AUTO_PASS_OPPONENT_TURNS = "opponent-turns";
