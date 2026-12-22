@@ -135,7 +135,7 @@ final class RiggedMatch {
         hostSlot.setType(LobbySlotType.AI);
         hostSlot.setDeck(hostDeck == null ? DeckgenUtil.getRandomColorDeck(true) : hostDeck);
         hostSlot.setIsReady(true);
-        lobby.setLimitedMode(true);
+        MatchHost.setLimited(lobby, true);
 
         http.post("/connect", BridgeHttp.body("host", "127.0.0.1", "port", hostPort, "name", ME));
         AgentGameTest.waitFor("agent takes lobby slot 1", 20_000, () -> http.get("/status").getAsJsonObject("lobby").get("mySlot").getAsInt() == 1);
