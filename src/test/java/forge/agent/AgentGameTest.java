@@ -18,7 +18,6 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
-import forge.deck.DeckgenUtil;
 import forge.game.player.Player;
 import forge.gamemodes.match.LobbySlot;
 import forge.gamemodes.match.LobbySlotType;
@@ -32,7 +31,8 @@ import forge.interfaces.IUpdateable;
  * plus Goblin Bushwhacker (kicker: an optional-cost dialog when cast) and Civic Wayfinder (an
  * enters trigger with a yes/no prompt, then a library-search dialog), so the pending-decision
  * path is exercised. The host puts three Forests in play on the agent's first turn, so that it casts one
- * of them before a fast random deck wins. Policy: answer a decision with its first option; on our main phase try each
+ * of them at once. The host's deck is all lands, so the game ends when the agent's creatures have attacked
+ * for 20. Policy: answer a decision with its first option; on our main phase try each
  * hand card once (lands get played, spells get cast with Auto payment); otherwise press OK; when
  * OK is disabled, Cancel if allowed, else select the first card the prompt offers, or the first card
  * in hand (discard to hand size).
@@ -91,7 +91,7 @@ public class AgentGameTest {
 
         final LobbySlot hostSlot = lobby.getSlot(0);
         hostSlot.setType(LobbySlotType.AI);
-        hostSlot.setDeck(DeckgenUtil.getRandomColorDeck(true));
+        hostSlot.setDeck(RiggedMatch.deck("Host lands", "40 Forest"));
         hostSlot.setIsReady(true);
         lobby.setLimitedMode(true);
 
