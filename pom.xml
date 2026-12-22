@@ -31,6 +31,8 @@
         <!-- Where the tests write. Their working directory is forge.home, so a relative path would land there. -->
         <agent.fixtures>${project.build.directory}/agent-fixtures</agent.fixtures>
         <agent.soak.dir>${project.build.directory}/agent-soak</agent.soak.dir>
+        <!-- The version the jar reports. A prerelease passes its own, such as -Dbridge.version=0.1.13-rc.1 -->
+        <bridge.version>${project.version}</bridge.version>
         <skipTests>true</skipTests>
     </properties>
 
@@ -78,6 +80,9 @@
                         <manifest>
                             <mainClass>forge.agent.AgentMain</mainClass>
                         </manifest>
+                        <manifestEntries>
+                            <Implementation-Version>${bridge.version}</Implementation-Version>
+                        </manifestEntries>
                     </archive>
                 </configuration>
             </plugin>

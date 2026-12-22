@@ -81,6 +81,8 @@ public final class MatchHost {
     private static final int MAX_SEATS = 8;
     /** How far after this host's port the ones of its {@code --tables} begin, clear of a bridge's default and {@link #tablePort}. */
     private static final int FIRST_TABLE = 10;
+    /** How the line begins that tells a player who joins which Forge build the host runs. */
+    static final String FORGE_BUILD = "This host runs Forge ";
     /** How the line begins that sends a player the address of the draft's page. */
     static final String TABLE_LINK = "Draft in a web browser at this address. It is for your seat only: ";
 
@@ -298,7 +300,8 @@ public final class MatchHost {
         if (event != null) {
             System.out.println(host.eventLine());
         }
-        System.out.println("MATCH_HOST_READY port=" + port + " games=" + games + (ai > 0 ? " ai=" + ai : "")
+        System.out.println("MATCH_HOST_READY port=" + port + " games=" + games + " forge=" + Versions.forge() + " bridge=" + Versions.bridge()
+                + (ai > 0 ? " ai=" + ai : "")
                 + (event == null ? "" : " event=" + event.formatName())
                 + (tables > 0 ? " tables=" + tables : "")
                 + (host.table == null ? "" : " table=" + host.table.port())
@@ -1329,10 +1332,10 @@ public final class MatchHost {
 
     /**
      * Tells each player who joins, in chat, which slots Forge's AI plays and with which deck, and what the event is
-     * until it is over. A player who joins during it is also sent the lobby.
+     * until it is over. A player who joins during it is also sent the lobby. Each is told the host's Forge build last.
      */
     private void tellJoiners() {
-        for (int i = 0; (ai > 0 || deckEvent != null || event != null) && i < lobby.getNumberOfSlots(); i++) {
+        for (int i = 0; i < lobby.getNumberOfSlots(); i++) {
             final int slotIndex = i;
             final RemoteClient client = server.getClientBySlotIndex(i);
             final SocketAddress from = client == null ? null : client.getRemoteAddress();
@@ -1371,6 +1374,7 @@ public final class MatchHost {
                     final String plays = slot.getDeck() == null ? " and takes part in the event, then plays the deck it builds." : " and plays the deck " + slot.getDeckName() + ".";
                     server.sendToSlot(i, new MessageEvent(slot.getName() + " is Forge's AI" + plays));
                 }
+                server.sendToSlot(i, new MessageEvent(FORGE_BUILD + Versions.forge() + ". Every player needs the same build."));
             }
         }
     }

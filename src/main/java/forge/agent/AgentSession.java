@@ -1507,6 +1507,11 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
     Map<String, Object> status() {
         final Map<String, Object> m = new LinkedHashMap<>();
         m.put("revision", revision.get());
+        // Not under "bridge": forge-mcp-server puts its own entry of that name in front of this status.
+        final Map<String, Object> build = new LinkedHashMap<>();
+        build.put("bridge", Versions.bridge());
+        build.put("forge", Versions.forge());
+        m.put("build", build);
         final Map<String, Object> conn = new LinkedHashMap<>();
         conn.put("connected", connected && client != null);
         conn.put("host", host);

@@ -163,6 +163,10 @@ public class AgentHostedMatchTest {
 
         AgentGameTest.waitFor("the host says in chat that the 40-card deck is not legal", 20_000,
                 () -> chat(first).contains("FirstBot's deck Agent Hosted Match Test is not legal here"));
+        // Under test the bridge runs from classes and the Forge jar is on the classpath.
+        assertTrue(chat(second).contains(MatchHost.FORGE_BUILD + Versions.forge() + "."), "each player who joins is told the host's Forge build: " + chat(second));
+        assertEquals(first.get("/status").getAsJsonObject("build").get("forge").getAsString(), Versions.forge());
+        assertEquals(first.get("/status").getAsJsonObject("build").get("bridge").getAsString(), "dev");
         Thread.sleep(4_000); // longer than the host's start delay
         assertTrue(lobby.getHostedMatch() == null, "no match with a refused deck");
 
