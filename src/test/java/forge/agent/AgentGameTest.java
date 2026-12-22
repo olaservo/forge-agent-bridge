@@ -39,7 +39,7 @@ import forge.interfaces.IUpdateable;
  */
 public class AgentGameTest {
 
-    private static final int HOST_PORT = 36798;
+    private static final int HOST_PORT = 26798;
     private static final String DECK = String.join("\n",
             "[metadata]",
             "Name=Agent Kicker Test",

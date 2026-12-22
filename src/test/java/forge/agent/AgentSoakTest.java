@@ -60,7 +60,7 @@ import forge.player.PlayerControllerHuman;
  */
 public class AgentSoakTest {
 
-    private static final int HOST_PORT = 36796;
+    private static final int HOST_PORT = 26796;
     /** A game still going after this long is conceded, wherever it is. Lower it to test conceding mid-game. */
     private static final long GAME_MILLIS = Long.getLong("agent.soak.gameSeconds", 360) * 1000;
     private static final long CONCEDE_MILLIS = 30_000;

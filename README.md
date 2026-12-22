@@ -28,7 +28,7 @@ For another Forge version, build from source.
 mvn -B package -Dforge.jar=<absolute path to the Forge jar-with-dependencies>
 ```
 
-This writes `target/forge-agent-bridge-0.1.12.jar`.
+This writes `target/forge-agent-bridge-0.1.12.jar`. The jar reports the version in `pom.xml`. A prerelease passes its own with `-Dbridge.version=<version>`.
 
 That builds for Forge 2.0.17, so far a daily snapshot. For the 2.0.16 release add `-Dforge.api=2.0.16`. The Forge calls that differ between the two are in `src/forge-2.0.16` and `src/forge-2.0.17`.
 
@@ -40,7 +40,7 @@ From the folder that holds Forge's `res` (in a source checkout, `forge-gui`), wi
 java -Djava.awt.headless=true -Dfile.encoding=UTF-8 -Dio.netty.tryReflectionSetAccessible=true -Xmx2048m -cp "<bridge jar>;<forge jar>" forge.agent.AgentMain --port 36744
 ```
 
-It prints `AGENT_BRIDGE_READY port=36744` once the card database has loaded, about 30 to 40 seconds.
+It prints `AGENT_BRIDGE_READY port=36744 forge=<Forge build> bridge=<version>` once the card database has loaded, about 30 to 40 seconds. The Forge build is the one in Forge's jar, such as `2.0.17-SNAPSHOT-12.18` for a daily snapshot.
 
 With `--exit-with-parent` the bridge exits when the process that started it ends, including when that process is killed. A program that spawns the bridge passes it so the bridge does not stay behind on its port. It watches its direct parent. When a shell starts `java`, that is the shell. With no parent left when it starts, it exits at once.
 
@@ -106,7 +106,7 @@ Off by default. With `--auto-join <host>:<port>` the bridge checks the host's po
 java -Djava.awt.headless=true -Dfile.encoding=UTF-8 -Dio.netty.tryReflectionSetAccessible=true -Xmx2048m -cp "<bridge jar>;<forge jar>" forge.agent.MatchHost --port 36743 --seats 2
 ```
 
-It prints `MATCH_HOST_READY port=36743 games=1` once the card database has loaded. `--seats` is the number of players, 2 by default and 8 at most. `--limited` puts the lobby in Limited mode, for 40-card decks. `--games` is the games per match: 1 by default, or 3 or 5 for the best of that many. Without it the host sets 1 whatever the machine's Forge preference says, and Forge's own default there is 3. `--exit-with-parent` works as it does for the bridge.
+It prints `MATCH_HOST_READY port=36743 games=1 forge=<Forge build> bridge=<version>` once the card database has loaded, and tells each player who joins the Forge build in chat, since every player needs the same one. `--seats` is the number of players, 2 by default and 8 at most. `--limited` puts the lobby in Limited mode, for 40-card decks. `--games` is the games per match: 1 by default, or 3 or 5 for the best of that many. Without it the host sets 1 whatever the machine's Forge preference says, and Forge's own default there is 3. `--exit-with-parent` works as it does for the bridge.
 
 Forge 2.0.16 takes the games per match from the preference `UI_MATCHES_PER_GAME` of the machine that hosts (`HostedMatch.getDefaultRules`). The host sets it for its own process and does not save the preferences file. After a game that does not decide the match, the next game starts when every seat has sent `continue`, as it does when each player of a Forge client presses Next Game.
 
@@ -214,7 +214,7 @@ How it runs:
 
 All routes answer JSON. Errors are `{"error": "..."}` with a 4xx or 5xx status.
 
-- `GET /status`: everything about the seat. `GET /wait?since=<revision>&timeout=<seconds>` blocks until the revision passes `since`. While Forge's client retries a dropped connection, `connection.connected` stays true and `connection.reconnectState` is `RECONNECTING`. Once it stops, or the host closes the connection, `connected` is false, `closeReason` says why and `lobby` holds only `mySlot: -1`.
+- `GET /status`: everything about the seat. `build` has the bridge's version as `bridge` and the Forge build it runs as `forge`. `GET /wait?since=<revision>&timeout=<seconds>` blocks until the revision passes `since`. While Forge's client retries a dropped connection, `connection.connected` stays true and `connection.reconnectState` is `RECONNECTING`. Once it stops, or the host closes the connection, `connected` is false, `closeReason` says why and `lobby` holds only `mySlot: -1`.
 - `POST /connect {host, port, name}`, `POST /disconnect`
 - `POST /sit {host, port, name, deck}`, `{..., deckFile}` or `{..., dck}`: connect, wait for the slot and, with a deck, send it and ready. `deck` is a name, `deckFile` a path to a `.dck` file, `dck` the file's text. Answers like `/status`, with the slot assigned. An unknown deck fails before a seat is taken.
 - `POST /lobby/ready {ready}`, `POST /lobby/avatar {index}`, `POST /lobby/name {name}`, `POST /lobby/deck {name}` or `{dck}`. `name` renames the seated player, so a seat taken by auto-join under a placeholder name can be named later.

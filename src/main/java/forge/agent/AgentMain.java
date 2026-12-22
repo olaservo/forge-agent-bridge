@@ -81,7 +81,7 @@ public final class AgentMain {
             System.err.println("[agent] could not bind 127.0.0.1:" + port + ": " + e);
             System.exit(2);
         }
-        System.out.println("AGENT_BRIDGE_READY port=" + bridge.port());
+        System.out.println("AGENT_BRIDGE_READY port=" + bridge.port() + " forge=" + Versions.forge() + " bridge=" + Versions.bridge());
         System.out.flush();
         if (seat != null) {
             bridge.autoJoin(seat, AUTO_JOIN_INTERVAL_MILLIS);

@@ -51,7 +51,8 @@ public class AgentRiggedGameTest {
 
     @Test(timeOut = 300_000)
     public void agentSetsItsAvatarAndSearchesItsLibrary() throws Exception {
-        match = RiggedMatch.inLobby();
+        // Lands only. A random host deck has stopped the search (Sorcerous Spyglass) and put a token beside the seat's lands.
+        match = RiggedMatch.inLobby(RiggedMatch.deck("Host lands", "40 Forest"));
         final BridgeHttp http = match.http;
 
         // The bridge and the host share one preferences file, so both seats start on the same avatar.
@@ -166,7 +167,8 @@ public class AgentRiggedGameTest {
         int n = 0;
         for (final String zone : new String[] { "hand", "battlefield", "graveyard" }) {
             for (final JsonElement c : me.getAsJsonArray(zone)) {
-                if (!WILDS.equals(c.getAsJsonObject().get("name").getAsString())) {
+                final String name = c.getAsJsonObject().get("name").getAsString();
+                if ("Forest".equals(name) || "Mountain".equals(name)) {
                     n++;
                 }
             }
