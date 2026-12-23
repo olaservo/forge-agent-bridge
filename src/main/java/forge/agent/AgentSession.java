@@ -2,6 +2,7 @@ package forge.agent;
 
 import java.io.File;
 import java.lang.reflect.Method;
+import java.net.ConnectException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -330,9 +331,24 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
         c.setDraftHandler(this);
         gui.setClientLobby(lobby);
         followsTable = true;
-        c.connect();
-        client = c;
+        // Before the connection is made: a close that comes as soon as it is up ends the session like any other.
         connected = true;
+        try {
+            c.connect();
+        } catch (final Exception e) {
+            // Netty throws the refusal undeclared. The session is left as a disconnect leaves it.
+            connected = false;
+            leaveTable();
+            try {
+                c.close();
+            } catch (final RuntimeException closing) {
+                // It had no connection to close.
+            }
+            changed();
+            throw new IllegalStateException("could not connect to " + host0 + ":" + port0 + ": "
+                    + (e instanceof ConnectException ? "nothing is listening there" : e));
+        }
+        client = c;
         heartbeat = Executors.newSingleThreadScheduledExecutor(r -> {
             final Thread t = new Thread(r, "Agent-Heartbeat");
             t.setDaemon(true);

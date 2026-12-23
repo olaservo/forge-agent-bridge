@@ -5,7 +5,7 @@ What a program that drives a seat sends and gets back, and the settings that dec
 All routes answer JSON. Errors are `{"error": "..."}` with a 4xx or 5xx status.
 
 - `GET /status`: everything about the seat. `build` has the bridge's version as `bridge` and the Forge build it runs as `forge`. `GET /wait?since=<revision>&timeout=<seconds>` blocks until the revision passes `since`. While Forge's client retries a dropped connection, `connection.connected` stays true and `connection.reconnectState` is `RECONNECTING`. Once it stops, or the host closes the connection, `connected` is false, `closeReason` says why and `lobby` holds only `mySlot: -1`.
-- `POST /connect {host, port, name}`, `POST /disconnect`
+- `POST /connect {host, port, name}`, `POST /disconnect`. A connect that reaches no host is answered with 400 and a message that names the address, and the seat is left not connected. `/sit` answers the same way.
 - `POST /sit {host, port, name, deck}`, `{..., deckFile}` or `{..., dck}`: connect, wait for the slot and, with a deck, send it and ready. `deck` is a name, `deckFile` a path to a `.dck` file, `dck` the file's text. The file or text needs a `[metadata]` section with a `Name=` line, and one without is answered with 400. Answers like `/status`, with the slot assigned. An unknown deck fails before a seat is taken.
 - `POST /lobby/ready {ready}`, `POST /lobby/avatar {index}`, `POST /lobby/name {name}`, `POST /lobby/deck {name}` or `{dck}`. `name` renames the seated player, so a seat taken by auto-join under a placeholder name can be named later.
 - `POST /chat {text}`. `chat` in the status holds the last 20 lines as `{from, text}`, with `from` null for a line from the host itself, and `chatCount` counts them all.
