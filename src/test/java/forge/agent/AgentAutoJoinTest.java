@@ -4,7 +4,6 @@ import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertFalse;
 import static org.testng.Assert.assertTrue;
 
-import java.net.ServerSocket;
 
 import org.testng.annotations.AfterMethod;
 import org.testng.annotations.BeforeClass;
@@ -55,7 +54,7 @@ public class AgentAutoJoinTest {
 
     @Test(timeOut = 120_000)
     public void sitTakesASeatAndReadiesOnlyWithADeck() throws Exception {
-        final int hostPort = freePort();
+        final int hostPort = RiggedMatch.freePort();
         host(hostPort);
         bridge = new AgentBridge();
         bridge.start(0);
@@ -123,7 +122,7 @@ public class AgentAutoJoinTest {
 
     @Test(timeOut = 120_000)
     public void autoJoinSitsDownOncePerLobby() throws Exception {
-        final int hostPort = freePort();
+        final int hostPort = RiggedMatch.freePort();
         bridge = new AgentBridge();
         bridge.start(0);
         http = new BridgeHttp(bridge.port());
@@ -182,11 +181,5 @@ public class AgentAutoJoinTest {
     private boolean seatedAndReady() {
         final LobbySlot slot = lobby.getSlot(1);
         return slot.getType() == LobbySlotType.REMOTE && slot.isReady() && slot.getDeck() != null;
-    }
-
-    private static int freePort() throws Exception {
-        try (ServerSocket s = new ServerSocket(0)) {
-            return s.getLocalPort();
-        }
     }
 }

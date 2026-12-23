@@ -2,6 +2,7 @@ package forge.agent;
 
 import static org.testng.Assert.assertNotNull;
 
+import java.io.IOException;
 import java.lang.reflect.Field;
 import java.net.ServerSocket;
 import java.util.ArrayList;
@@ -17,6 +18,7 @@ import com.google.gson.JsonObject;
 import forge.deck.Deck;
 import forge.deck.DeckgenUtil;
 import forge.deck.io.DeckSerializer;
+import forge.game.Game;
 import forge.game.ability.AbilityKey;
 import forge.game.card.Card;
 import forge.game.phase.PhaseType;
@@ -32,15 +34,17 @@ import forge.gamemodes.net.server.ServerGameLobby;
 import forge.gui.GuiBase;
 import forge.interfaces.IUpdateable;
 import forge.localinstance.properties.ForgeNetPreferences.FNetPref;
+import forge.localinstance.properties.ForgePreferences;
 import forge.localinstance.properties.ForgePreferences.FPref;
 import forge.model.FModel;
+import forge.player.GamePlayerUtil;
 import forge.player.PlayerControllerHuman;
 import io.netty.channel.Channel;
 
 /**
  * One in-process match for a test that needs a single situation: the host seat is the AI with a
  * random deck, the bridge takes the other seat as "AgentBot" with the deck given. The host listens
- * on a free port, so these tests can run beside each other and beside the ones with fixed ports.
+ * on a free port, so these tests can run beside each other.
  */
 final class RiggedMatch {
 
@@ -49,6 +53,17 @@ final class RiggedMatch {
     private static final int LOW_LIFE = 10;
     /** True when the tests run on Forge 2.0.16, for what a later Forge does in another way. */
     static final boolean FORGE_2_0_16 = "2.0.16".equals(System.getProperty("forge.api"));
+    /** True once FModel.initialize has run in this JVM. */
+    private static boolean modelLoaded;
+    /** The start delay the host tests give a {@link MatchHost}, whose own is three seconds. */
+    static final long START_DELAY_MILLIS = 300;
+    /** A wait that outlasts that delay and the host's look at the lobby before it, for a test that nothing started. */
+    static final long PAST_START_DELAY_MILLIS = 1_500;
+    /** The ports the tests host on. Linux gives the ports from 32768 on to outgoing connections, and Windows those from 49152 on. */
+    private static final int FIRST_PORT = 24_000;
+    private static final int LAST_PORT = 32_767;
+    /** The next port to try. It starts at a place of this process's own, so that two JVMs on one machine do not try the same ports in step. */
+    private static int nextPort = FIRST_PORT + (int) (ProcessHandle.current().pid() % 4_000);
 
     ServerGameLobby lobby;
     int hostPort;
@@ -60,26 +75,69 @@ final class RiggedMatch {
     private long seen = -1;
     private int quiet;
 
-    /** Forge's model with the preferences the tests rely on, whatever the Forge profile on this machine holds. */
+    /**
+     * Forge's model with the preferences the tests rely on, whatever the Forge profile on this machine holds. The
+     * cards are loaded once for the JVM. Each class that asks gets the preferences set again, since a test can
+     * change one and every test in this JVM shares them.
+     */
     static void initializeModel() {
         GuiBase.setInterface(new AgentGuiBase());
-        FModel.initialize(null, preferences -> {
-            preferences.setPref(FPref.LOAD_CARD_SCRIPTS_LAZILY, false);
-            preferences.setPref(FPref.UI_LANGUAGE, "en-US");
-            preferences.setPref(FPref.PLAYER_NAME, HOST); // a blank name pops a Swing input dialog at match start
-            preferences.setPref(FPref.UI_ENABLE_SOUNDS, false);
-            preferences.setPref(FPref.UI_ENABLE_MUSIC, false);
-            // The desktop default. With it on, the host sends scry through manipulateCardList and a library
-            // search as a selection.
-            preferences.setPref(FPref.UI_SELECT_FROM_CARD_DISPLAYS, true);
-            return null;
-        });
+        if (modelLoaded) {
+            setPreferences(FModel.getPreferences());
+            // FModel.initialize gives Forge's own player the name in the preference.
+            GamePlayerUtil.getGuiPlayer().setName(HOST);
+        } else {
+            FModel.initialize(null, preferences -> {
+                // Forge reads these two as it loads.
+                preferences.setPref(FPref.LOAD_CARD_SCRIPTS_LAZILY, false);
+                preferences.setPref(FPref.UI_LANGUAGE, "en-US");
+                setPreferences(preferences);
+                return null;
+            });
+            modelLoaded = true;
+        }
         FModel.getNetPreferences().setPref(FNetPref.UPnP, "NEVER");
     }
 
-    static int freePort() throws Exception {
-        try (ServerSocket s = new ServerSocket(0)) {
-            return s.getLocalPort();
+    private static void setPreferences(final ForgePreferences preferences) {
+        preferences.setPref(FPref.PLAYER_NAME, HOST); // a blank name pops a Swing input dialog at match start
+        preferences.setPref(FPref.UI_ENABLE_SOUNDS, false);
+        preferences.setPref(FPref.UI_ENABLE_MUSIC, false);
+        // The desktop default. With it on, the host sends scry through manipulateCardList and a library
+        // search as a selection.
+        preferences.setPref(FPref.UI_SELECT_FROM_CARD_DISPLAYS, true);
+    }
+
+    /** A port for a host: nothing listens on it, and no other test in this JVM is given it. */
+    static int freePort() {
+        return freePorts(1);
+    }
+
+    /**
+     * The first of {@code count} such ports in a row, for a host that takes more than its own: a {@link MatchHost}
+     * serves a draft's page on the port after its own, and opens its tables on the ports from ten after it.
+     */
+    static synchronized int freePorts(final int count) {
+        while (nextPort + count - 1 <= LAST_PORT) {
+            final int first = nextPort;
+            int taken = -1;
+            for (int p = first; p < first + count && taken < 0; p++) {
+                taken = listens(p) ? p : -1;
+            }
+            nextPort = taken < 0 ? first + count : taken + 1;
+            if (taken < 0) {
+                return first;
+            }
+        }
+        throw new IllegalStateException("no " + count + " free ports in a row are left up to " + LAST_PORT);
+    }
+
+    /** True when the port cannot be bound. */
+    private static boolean listens(final int port) {
+        try (ServerSocket socket = new ServerSocket(port)) {
+            return false;
+        } catch (final IOException e) {
+            return true;
         }
     }
 
@@ -342,14 +400,38 @@ final class RiggedMatch {
     }
 
     void close(final String fixturePrefix) throws Exception {
-        if (http != null) {
-            http.saveFixtures(fixturePrefix);
+        try {
+            if (http != null) {
+                http.saveFixtures(fixturePrefix);
+            }
+        } finally {
+            bridge.stop();
+            server.stopServer();
         }
-        bridge.stop();
-        server.stopServer();
     }
 
     // ---- the host's own game ----
+
+    /** A host's lobby and game in a line, for the message of a wait that timed out. */
+    static String describe(final ServerGameLobby lobby) {
+        final StringBuilder text = new StringBuilder();
+        for (int i = 0; i < lobby.getNumberOfSlots(); i++) {
+            final LobbySlot slot = lobby.getSlot(i);
+            text.append("slot ").append(i).append(' ').append(slot.getType()).append(" \"").append(slot.getName()).append('"')
+                    .append(slot.isReady() ? " ready" : " not ready")
+                    .append(slot.getDeck() == null ? ", no deck. " : ", deck " + slot.getDeck().getName() + ". ");
+        }
+        final HostedMatch hosted = lobby.getHostedMatch();
+        final Game game = hosted == null ? null : hosted.getGame();
+        if (game == null) {
+            return text.append(hosted == null ? "No match." : "A match with no game.").toString();
+        }
+        text.append(game.isGameOver() ? "A game that is over:" : "A game:");
+        for (final Player p : game.getPlayers()) {
+            text.append(' ').append(p.getName()).append(" with ").append(p.getCardsIn(ZoneType.Library).size()).append(" in the library");
+        }
+        return text.append('.').toString();
+    }
 
     private Player hostPlayer(final String name) {
         for (final Player p : lobby.getHostedMatch().getGame().getPlayers()) {

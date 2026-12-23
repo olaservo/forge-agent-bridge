@@ -61,7 +61,9 @@ public class AgentHostedMatchTest {
         bridges.clear();
         if (host != null) {
             host.close();
-            loop.join(5_000);
+            if (loop != null) {
+                loop.join(5_000);
+            }
         }
     }
 
@@ -119,13 +121,13 @@ public class AgentHostedMatchTest {
                 AgentGameTest.waitFor("the game ends on the concession", 30_000, () -> {
                     final JsonObject g = seat.get("/game");
                     return g.get("gameOver").getAsBoolean() && g.get("finished").getAsBoolean();
-                });
+                }, () -> seat.get("/game"));
             }
             first.record("GET /game#firstMatchOver", first.get("/game"));
             first.record("GET /status#firstMatchOver", first.get("/status"));
             first.post("/game/act", BridgeHttp.body("action", "quit", "id", null));
             second.post("/game/act", BridgeHttp.body("action", "quit", "id", null));
-            AgentGameTest.waitFor("the host ends the match", 30_000, () -> lobby.getHostedMatch() == null);
+            AgentGameTest.waitFor("the host ends the match", 30_000, () -> lobby.getHostedMatch() == null, () -> RiggedMatch.describe(lobby));
             Thread.sleep(1_000);
             first.record("GET /game#betweenMatches", first.get("/game"));
 
@@ -156,7 +158,8 @@ public class AgentHostedMatchTest {
             }
         }
         for (final BridgeHttp seat : seats) {
-            AgentGameTest.waitFor("a seat has its opening hand", 30_000, () -> RiggedMatch.me(seat.get("/game")).getAsJsonArray("hand").size() == 7);
+            AgentGameTest.waitFor("a seat has its opening hand", 30_000, () -> RiggedMatch.me(seat.get("/game")).getAsJsonArray("hand").size() == 7,
+                    () -> seat.get("/game"));
         }
     }
 
@@ -169,12 +172,12 @@ public class AgentHostedMatchTest {
         second.post("/sit", BridgeHttp.body("port", hostPort, "name", "SecondBot", "deckFile", PRECON_FILE));
 
         AgentGameTest.waitFor("the host says in chat that the 40-card deck is not legal", 20_000,
-                () -> chat(first).contains("FirstBot's deck Agent Hosted Match Test is not legal here"));
+                () -> chat(first).contains("FirstBot's deck Agent Hosted Match Test is not legal here"), () -> chat(first));
         // Under test the bridge runs from classes and the Forge jar is on the classpath.
         assertTrue(chat(second).contains(MatchHost.FORGE_BUILD + Versions.forge() + "."), "each player who joins is told the host's Forge build: " + chat(second));
         assertEquals(first.get("/status").getAsJsonObject("build").get("forge").getAsString(), Versions.forge());
         assertEquals(first.get("/status").getAsJsonObject("build").get("bridge").getAsString(), "dev");
-        Thread.sleep(4_000); // longer than the host's start delay
+        Thread.sleep(RiggedMatch.PAST_START_DELAY_MILLIS); // longer than the host's start delay
         assertTrue(lobby.getHostedMatch() == null, "no match with a refused deck");
 
         first.post("/lobby/deck", BridgeHttp.body("dck", DECK.replace("20 Goblin Piker", "4 Goblin Piker\n36 Mountain")));
@@ -264,6 +267,7 @@ public class AgentHostedMatchTest {
     private void host(final boolean limited) throws Exception {
         hostPort = RiggedMatch.freePort();
         host = new MatchHost(hostPort, 2, limited);
+        host.startDelayMillis = RiggedMatch.START_DELAY_MILLIS;
         lobby = host.open();
         loop = new Thread(() -> {
             try {
@@ -305,14 +309,14 @@ public class AgentHostedMatchTest {
                 }
             }
             return true;
-        });
+        }, () -> RiggedMatch.describe(lobby));
         Thread.sleep(500);
         for (final BridgeHttp seat : seats) {
             AgentGameTest.waitFor("a seat shows the first prompt of a game", 40_000, () -> {
                 final JsonObject g = seat.get("/game");
                 return g.get("inGame").getAsBoolean() && g.has("gameOver") && !g.get("gameOver").getAsBoolean()
                         && !g.get("prompt").getAsString().isEmpty();
-            });
+            }, () -> seat.get("/game"));
         }
     }
 
@@ -320,13 +324,13 @@ public class AgentHostedMatchTest {
     private void endMatch(final BridgeHttp first, final BridgeHttp second) throws Exception {
         first.post("/game/act", BridgeHttp.body("action", "concede", "id", null));
         for (final BridgeHttp seat : List.of(first, second)) {
-            AgentGameTest.waitFor("the game ends on the concession", 30_000, () -> seat.get("/game").get("gameOver").getAsBoolean());
+            AgentGameTest.waitFor("the game ends on the concession", 30_000, () -> seat.get("/game").get("gameOver").getAsBoolean(), () -> seat.get("/game"));
         }
         // Seats that read the result before leaving take longer than the host's start delay
-        Thread.sleep(5_000);
+        Thread.sleep(RiggedMatch.PAST_START_DELAY_MILLIS + 1_000);
         assertTrue(first.get("/game").get("gameOver").getAsBoolean(), "the host starts no match while the seats are still in the finished one");
         first.post("/game/act", BridgeHttp.body("action", "quit", "id", null));
         second.post("/game/act", BridgeHttp.body("action", "quit", "id", null));
-        AgentGameTest.waitFor("the host ends the match", 30_000, () -> lobby.getHostedMatch() == null);
+        AgentGameTest.waitFor("the host ends the match", 30_000, () -> lobby.getHostedMatch() == null, () -> RiggedMatch.describe(lobby));
     }
 }

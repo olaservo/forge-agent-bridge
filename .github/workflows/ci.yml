@@ -9,6 +9,11 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request ends the run for the push before it. Runs for main and runs started by hand are left alone.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   # The newest Forge release the bridge is built and tested against, next to the daily snapshot.
   FORGE_VERSION: 2.0.16
@@ -82,6 +87,12 @@ jobs:
           [ "$GITHUB_EVENT_NAME" != push ] || tests=SnapshotsManaTest
           echo "$tests"
           mvn -B test -DskipTests=false -Dtest="$tests" -Dforge.api="$FORGE_API" -Dforge.jar="$FORGE_JAR" -Dforge.home="$FORGE_HOME"
+      - name: Keep the test reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: surefire-reports-${{ matrix.forge }}-${{ matrix.part }}
+          path: target/surefire-reports
       - uses: actions/upload-artifact@v7
         if: matrix.part == 1
         with:

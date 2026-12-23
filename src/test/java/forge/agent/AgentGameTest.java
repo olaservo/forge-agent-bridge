@@ -39,7 +39,6 @@ import forge.interfaces.IUpdateable;
  */
 public class AgentGameTest {
 
-    private static final int HOST_PORT = 26798;
     private static final String DECK = String.join("\n",
             "[metadata]",
             "Name=Agent Kicker Test",
@@ -61,22 +60,26 @@ public class AgentGameTest {
 
     @AfterClass(alwaysRun = true)
     public void tearDown() throws Exception {
-        if (http != null) {
-            http.saveFixtures("game");
-        }
-        if (bridge != null) {
-            bridge.stop();
-        }
-        if (server != null) {
-            server.stopServer();
+        try {
+            if (http != null) {
+                http.saveFixtures("game");
+            }
+        } finally {
+            if (bridge != null) {
+                bridge.stop();
+            }
+            if (server != null) {
+                server.stopServer();
+            }
         }
     }
 
     @Test(timeOut = 600_000)
     public void agentPlaysAMatchAgainstTheHostAi() throws Exception {
+        final int hostPort = RiggedMatch.freePort();
         server = FServerManager.getInstance();
         lobby = new ServerGameLobby();
-        server.startServer(HOST_PORT);
+        server.startServer(hostPort);
         server.setLobby(lobby);
         lobby.setListener(new IUpdateable() {
             @Override
@@ -99,7 +102,7 @@ public class AgentGameTest {
         bridge.start(0);
         http = new BridgeHttp(bridge.port());
 
-        http.post("/connect", BridgeHttp.body("host", "127.0.0.1", "port", HOST_PORT, "name", "AgentBot"));
+        http.post("/connect", BridgeHttp.body("host", "127.0.0.1", "port", hostPort, "name", "AgentBot"));
         waitFor("agent takes lobby slot 1", 20_000, () -> http.get("/status").getAsJsonObject("lobby").get("mySlot").getAsInt() == 1);
 
         final JsonObject deck = http.post("/lobby/deck", BridgeHttp.body("dck", DECK));
@@ -336,13 +339,34 @@ public class AgentGameTest {
         boolean ok() throws Exception;
     }
 
+    /** What a wait reads for the message of its timeout. */
+    interface State {
+        Object read() throws Exception;
+    }
+
     static void waitFor(final String what, final long timeoutMillis, final Check cond) throws Exception {
+        waitFor(what, timeoutMillis, cond, null);
+    }
+
+    /** The same wait, and its timeout says what {@code state} reads then. */
+    static void waitFor(final String what, final long timeoutMillis, final Check cond, final State state) throws Exception {
         final long deadline = System.currentTimeMillis() + timeoutMillis;
         while (!cond.ok()) {
             if (System.currentTimeMillis() > deadline) {
-                throw new AssertionError("timed out waiting for: " + what);
+                throw new AssertionError("timed out waiting for: " + what + atTimeout(state));
             }
             Thread.sleep(100);
+        }
+    }
+
+    private static String atTimeout(final State state) {
+        if (state == null) {
+            return "";
+        }
+        try {
+            return "\nat the timeout: " + state.read();
+        } catch (final Exception e) {
+            return "\nat the timeout the state could not be read: " + e;
         }
     }
 }
