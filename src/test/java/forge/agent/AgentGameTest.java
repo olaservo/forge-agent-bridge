@@ -339,13 +339,34 @@ public class AgentGameTest {
         boolean ok() throws Exception;
     }
 
+    /** What a wait reads for the message of its timeout. */
+    interface State {
+        Object read() throws Exception;
+    }
+
     static void waitFor(final String what, final long timeoutMillis, final Check cond) throws Exception {
+        waitFor(what, timeoutMillis, cond, null);
+    }
+
+    /** The same wait, and its timeout says what {@code state} reads then. */
+    static void waitFor(final String what, final long timeoutMillis, final Check cond, final State state) throws Exception {
         final long deadline = System.currentTimeMillis() + timeoutMillis;
         while (!cond.ok()) {
             if (System.currentTimeMillis() > deadline) {
-                throw new AssertionError("timed out waiting for: " + what);
+                throw new AssertionError("timed out waiting for: " + what + atTimeout(state));
             }
             Thread.sleep(100);
+        }
+    }
+
+    private static String atTimeout(final State state) {
+        if (state == null) {
+            return "";
+        }
+        try {
+            return "\nat the timeout: " + state.read();
+        } catch (final Exception e) {
+            return "\nat the timeout the state could not be read: " + e;
         }
     }
 }

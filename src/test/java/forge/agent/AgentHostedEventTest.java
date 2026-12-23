@@ -715,8 +715,8 @@ public class AgentHostedEventTest {
         final Field channel = RemoteClient.class.getDeclaredField("channel");
         channel.setAccessible(true);
         ((Channel) channel.get(client)).close();
-        AgentGameTest.waitFor("the client is reconnecting", 10_000, () -> "RECONNECTING".equals(reconnectState(seat)));
-        AgentGameTest.waitFor("the client is back", 20_000, () -> "CONNECTED".equals(reconnectState(seat)));
+        AgentGameTest.waitFor("the client is reconnecting", 10_000, () -> "RECONNECTING".equals(reconnectState(seat)), () -> seat.get("/status"));
+        AgentGameTest.waitFor("the client is back", 20_000, () -> "CONNECTED".equals(reconnectState(seat)), () -> seat.get("/status"));
         Thread.sleep(7_000);
         final JsonObject status = seat.get("/status");
         assertEquals(reconnectState(seat), "CONNECTED", status.toString());
@@ -1016,14 +1016,14 @@ public class AgentHostedEventTest {
                 }
             }
             return true;
-        });
+        }, () -> RiggedMatch.describe(lobby));
         Thread.sleep(500);
         for (final BridgeHttp seat : seats) {
             AgentGameTest.waitFor("a seat shows the first prompt of a game", 40_000, () -> {
                 final JsonObject g = seat.get("/game");
                 return g.get("inGame").getAsBoolean() && g.has("gameOver") && !g.get("gameOver").getAsBoolean()
                         && !g.get("prompt").getAsString().isEmpty();
-            });
+            }, () -> seat.get("/game"));
         }
     }
 
@@ -1031,10 +1031,10 @@ public class AgentHostedEventTest {
     private void endMatch(final BridgeHttp first, final BridgeHttp second) throws Exception {
         first.post("/game/act", BridgeHttp.body("action", "concede", "id", null));
         for (final BridgeHttp seat : List.of(first, second)) {
-            AgentGameTest.waitFor("the game ends on the concession", 30_000, () -> seat.get("/game").get("gameOver").getAsBoolean());
+            AgentGameTest.waitFor("the game ends on the concession", 30_000, () -> seat.get("/game").get("gameOver").getAsBoolean(), () -> seat.get("/game"));
         }
         first.post("/game/act", BridgeHttp.body("action", "quit", "id", null));
         second.post("/game/act", BridgeHttp.body("action", "quit", "id", null));
-        AgentGameTest.waitFor("the host ends the match", 30_000, () -> lobby.getHostedMatch() == null);
+        AgentGameTest.waitFor("the host ends the match", 30_000, () -> lobby.getHostedMatch() == null, () -> RiggedMatch.describe(lobby));
     }
 }

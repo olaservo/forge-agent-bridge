@@ -18,6 +18,7 @@ import com.google.gson.JsonObject;
 import forge.deck.Deck;
 import forge.deck.DeckgenUtil;
 import forge.deck.io.DeckSerializer;
+import forge.game.Game;
 import forge.game.ability.AbilityKey;
 import forge.game.card.Card;
 import forge.game.phase.PhaseType;
@@ -410,6 +411,27 @@ final class RiggedMatch {
     }
 
     // ---- the host's own game ----
+
+    /** A host's lobby and game in a line, for the message of a wait that timed out. */
+    static String describe(final ServerGameLobby lobby) {
+        final StringBuilder text = new StringBuilder();
+        for (int i = 0; i < lobby.getNumberOfSlots(); i++) {
+            final LobbySlot slot = lobby.getSlot(i);
+            text.append("slot ").append(i).append(' ').append(slot.getType()).append(" \"").append(slot.getName()).append('"')
+                    .append(slot.isReady() ? " ready" : " not ready")
+                    .append(slot.getDeck() == null ? ", no deck. " : ", deck " + slot.getDeck().getName() + ". ");
+        }
+        final HostedMatch hosted = lobby.getHostedMatch();
+        final Game game = hosted == null ? null : hosted.getGame();
+        if (game == null) {
+            return text.append(hosted == null ? "No match." : "A match with no game.").toString();
+        }
+        text.append(game.isGameOver() ? "A game that is over:" : "A game:");
+        for (final Player p : game.getPlayers()) {
+            text.append(' ').append(p.getName()).append(" with ").append(p.getCardsIn(ZoneType.Library).size()).append(" in the library");
+        }
+        return text.append('.').toString();
+    }
 
     private Player hostPlayer(final String name) {
         for (final Player p : lobby.getHostedMatch().getGame().getPlayers()) {
