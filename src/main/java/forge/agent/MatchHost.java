@@ -1350,7 +1350,8 @@ public final class MatchHost {
 
     /**
      * Tells each player who joins, in chat, which slots Forge's AI plays and with which deck, and what the event is
-     * until it is over. A player who joins during it is also sent the lobby. Each is told the host's Forge build last.
+     * until it is over. A player who joins during it is also sent the lobby. Each is told the host's Forge build last,
+     * and with no event is sent the lobby after it.
      */
     private void tellJoiners() {
         for (int i = 0; i < lobby.getNumberOfSlots(); i++) {
@@ -1393,6 +1394,11 @@ public final class MatchHost {
                     server.sendToSlot(i, new MessageEvent(slot.getName() + " is Forge's AI" + plays));
                 }
                 server.sendToSlot(i, new MessageEvent(FORGE_BUILD + Versions.forge() + ". Every player needs the same build."));
+                if (event == null) {
+                    // With no event this is the line a bridge ends its client's reconnect on, and the client
+                    // dropped the lobby Forge sent before it.
+                    server.updateLobbyState();
+                }
             }
         }
     }
