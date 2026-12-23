@@ -109,7 +109,11 @@ final class HostEvent {
                 format = "--draft".equals(args[i]) ? EventFormat.BOOSTER_DRAFT : EventFormat.SEALED;
             } else if ("--variant".equals(args[i]) && i + 1 == args.length) {
                 throw new IllegalArgumentException("--variant takes a name: " + SequenceDraft.Variant.options());
-            } else if (i + 1 < args.length) {
+            } else if (i + 1 == args.length) {
+                if (List.of("--pool", "--set", "--cube", "--rules", "--choose", "--pod", "--timer", "--grace").contains(args[i])) {
+                    throw new IllegalArgumentException(args[i] + " takes a value");
+                }
+            } else {
                 switch (args[i]) {
                     case "--pool" -> pool = args[++i];
                     case "--set" -> set = args[++i];
