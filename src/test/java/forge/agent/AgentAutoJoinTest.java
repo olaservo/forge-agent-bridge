@@ -100,7 +100,7 @@ public class AgentAutoJoinTest {
 
     @Test(timeOut = 120_000)
     public void aConnectThatReachesNoHostSaysSoAndLeavesTheSeatFree() throws Exception {
-        final int hostPort = RiggedMatch.freePort();
+        final int hostPort = freePort();
         bridge = new AgentBridge();
         bridge.start(0);
         http = new BridgeHttp(bridge.port());
@@ -148,7 +148,7 @@ public class AgentAutoJoinTest {
 
     @Test(timeOut = 120_000)
     public void aStoppedBridgeTakesNoSeat() throws Exception {
-        final int hostPort = RiggedMatch.freePort();
+        final int hostPort = freePort();
         bridge = new AgentBridge();
         bridge.start(0);
         bridge.autoJoin(BridgeHttp.body("host", "127.0.0.1", "port", hostPort, "name", "AutoBot", "dck", DECK), INTERVAL_MILLIS);
