@@ -76,7 +76,6 @@ import forge.util.NameGenerator;
 public final class MatchHost {
 
     private static final long POLL_MILLIS = 250;
-    private static final long START_DELAY_MILLIS = 3000;
     /** The most slots a Forge lobby holds (GameLobby.MAX_PLAYERS). */
     private static final int MAX_SEATS = 8;
     /** How far after this host's port the ones of its {@code --tables} begin, clear of a bridge's default and {@link #tablePort}. */
@@ -96,6 +95,8 @@ public final class MatchHost {
     private final HostEvent event;
     /** How many lobbies for two to open when the event is over. */
     int tables;
+    /** How long the players have between the line that every seat is ready and the start. The host tests set a shorter one. */
+    long startDelayMillis = 3000;
     /** The event whose decks a match here takes: this host's own once it is over, or the one of {@code --event-id}. */
     volatile String deckEvent;
     /** The tables that are open, by number, and the port of each. */
@@ -813,6 +814,12 @@ public final class MatchHost {
         }
     }
 
+    /** A time as a chat line says it: "3 seconds", "1 second", "0.3 seconds". */
+    static String seconds(final long millis) {
+        final String count = millis % 1000 == 0 ? String.valueOf(millis / 1000) : String.valueOf(millis / 1000.0);
+        return count + (millis == 1000 ? " second" : " seconds");
+    }
+
     /** Returns when every open slot is taken and ready and the players have had notice that the event starts, or the host is stopped. */
     private void gatherPlayers(final String what) throws InterruptedException {
         while (!stopped) {
@@ -821,8 +828,8 @@ public final class MatchHost {
                 Thread.sleep(POLL_MILLIS);
                 continue;
             }
-            say("Every seat is ready. The " + what + " starts in " + START_DELAY_MILLIS / 1000 + " seconds.");
-            Thread.sleep(START_DELAY_MILLIS);
+            say("Every seat is ready. The " + what + " starts in " + seconds(startDelayMillis) + ".");
+            Thread.sleep(startDelayMillis);
             // A player who took a seat during the wait starts the event too, and is told what it is first.
             tellJoiners();
             if (stopped || (everySlotTaken() && lobby.findFirstUnreadySlot() == null)) {
@@ -1196,8 +1203,8 @@ public final class MatchHost {
                 Thread.sleep(POLL_MILLIS);
                 continue;
             }
-            say("Every seat is ready. The match starts in " + START_DELAY_MILLIS / 1000 + " seconds.");
-            Thread.sleep(START_DELAY_MILLIS);
+            say("Every seat is ready. The match starts in " + seconds(startDelayMillis) + ".");
+            Thread.sleep(startDelayMillis);
             if (stopped || !seatsReady()) {
                 continue;
             }
@@ -1207,7 +1214,7 @@ public final class MatchHost {
             final Runnable start = lobby.startGame();
             if (start == null) {
                 say("The lobby refused to start the match.");
-                Thread.sleep(START_DELAY_MILLIS);
+                Thread.sleep(startDelayMillis);
                 continue;
             }
             start.run();

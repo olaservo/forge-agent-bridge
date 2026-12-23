@@ -113,7 +113,7 @@ public class AgentHostAiSeatTest {
         final String aiDeck = aiSlot.getDeck().getName();
         assertEquals(aiSlot.getDeckName(), aiDeck, "the slot names the AI's deck");
 
-        Thread.sleep(4_000); // longer than the host's start delay
+        Thread.sleep(RiggedMatch.PAST_START_DELAY_MILLIS); // longer than the host's start delay
         assertNull(lobby.getHostedMatch(), "no match while the open slot is empty");
 
         final BridgeHttp seat = seat();
@@ -168,7 +168,7 @@ public class AgentHostAiSeatTest {
         assertFalse(lobby.getSlot(0).isReady(), "the host unreadies the seat after a match");
         assertEquals(lobby.getSlot(0).getType(), LobbySlotType.REMOTE, "the seat stays in the lobby");
         assertEquals(lobby.getSlot(1).getType(), LobbySlotType.AI, "the AI keeps its slot");
-        Thread.sleep(4_000);
+        Thread.sleep(RiggedMatch.PAST_START_DELAY_MILLIS);
         assertNull(lobby.getHostedMatch(), "no match while the seat is not ready");
 
         seat.post("/lobby/ready", BridgeHttp.body("ready", true));
@@ -243,6 +243,7 @@ public class AgentHostAiSeatTest {
     private void host(final int games, final List<String> aiDecks) throws Exception {
         hostPort = RiggedMatch.freePort();
         host = new MatchHost(hostPort, 2, false, games, 1, aiDecks);
+        host.startDelayMillis = RiggedMatch.START_DELAY_MILLIS;
         lobby = host.open();
         loop = new Thread(() -> {
             try {

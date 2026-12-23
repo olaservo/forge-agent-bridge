@@ -53,6 +53,10 @@ final class RiggedMatch {
     static final boolean FORGE_2_0_16 = "2.0.16".equals(System.getProperty("forge.api"));
     /** True once FModel.initialize has run in this JVM. */
     private static boolean modelLoaded;
+    /** The start delay the host tests give a {@link MatchHost}, whose own is three seconds. */
+    static final long START_DELAY_MILLIS = 300;
+    /** A wait that outlasts that delay and the host's look at the lobby before it, for a test that nothing started. */
+    static final long PAST_START_DELAY_MILLIS = 1_500;
 
     ServerGameLobby lobby;
     int hostPort;

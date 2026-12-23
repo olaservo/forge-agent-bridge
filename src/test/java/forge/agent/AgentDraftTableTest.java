@@ -723,6 +723,7 @@ public class AgentDraftTableTest {
     private void host(final TableDraft.Format format, final int grace) throws Exception {
         final int port = RiggedMatch.freePort();
         host = new MatchHost(port, 2, false, 1, 0, List.of(), new HostEvent(EventFormat.BOOSTER_DRAFT, "cube", List.of(CUBE), null, 2, 0, grace, null, format, null));
+        host.startDelayMillis = RiggedMatch.START_DELAY_MILLIS;
         lobby = host.open();
         hostPort = port;
         loop = new Thread(() -> {

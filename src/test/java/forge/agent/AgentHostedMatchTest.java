@@ -167,7 +167,7 @@ public class AgentHostedMatchTest {
         assertTrue(chat(second).contains(MatchHost.FORGE_BUILD + Versions.forge() + "."), "each player who joins is told the host's Forge build: " + chat(second));
         assertEquals(first.get("/status").getAsJsonObject("build").get("forge").getAsString(), Versions.forge());
         assertEquals(first.get("/status").getAsJsonObject("build").get("bridge").getAsString(), "dev");
-        Thread.sleep(4_000); // longer than the host's start delay
+        Thread.sleep(RiggedMatch.PAST_START_DELAY_MILLIS); // longer than the host's start delay
         assertTrue(lobby.getHostedMatch() == null, "no match with a refused deck");
 
         first.post("/lobby/deck", BridgeHttp.body("dck", DECK.replace("20 Goblin Piker", "4 Goblin Piker\n36 Mountain")));
@@ -178,6 +178,7 @@ public class AgentHostedMatchTest {
     private void host(final boolean limited) throws Exception {
         hostPort = RiggedMatch.freePort();
         host = new MatchHost(hostPort, 2, limited);
+        host.startDelayMillis = RiggedMatch.START_DELAY_MILLIS;
         lobby = host.open();
         loop = new Thread(() -> {
             try {
@@ -237,7 +238,7 @@ public class AgentHostedMatchTest {
             AgentGameTest.waitFor("the game ends on the concession", 30_000, () -> seat.get("/game").get("gameOver").getAsBoolean());
         }
         // Seats that read the result before leaving take longer than the host's start delay
-        Thread.sleep(5_000);
+        Thread.sleep(RiggedMatch.PAST_START_DELAY_MILLIS + 1_000);
         assertTrue(first.get("/game").get("gameOver").getAsBoolean(), "the host starts no match while the seats are still in the finished one");
         first.post("/game/act", BridgeHttp.body("action", "quit", "id", null));
         second.post("/game/act", BridgeHttp.body("action", "quit", "id", null));

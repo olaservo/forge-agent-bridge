@@ -85,6 +85,7 @@ public class AgentBestOfThreeTest {
 
         hostPort = RiggedMatch.freePort();
         host = new MatchHost(hostPort, 2, true, 3);
+        host.startDelayMillis = RiggedMatch.START_DELAY_MILLIS;
         lobby = host.open();
         loop = new Thread(() -> {
             try {
