@@ -7,6 +7,7 @@ import static org.testng.Assert.assertTrue;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import org.testng.annotations.AfterMethod;
 import org.testng.annotations.BeforeClass;
@@ -24,6 +25,8 @@ import forge.gamemodes.net.server.FServerManager;
 import forge.gamemodes.net.server.RemoteClient;
 import forge.gamemodes.net.server.ServerGameLobby;
 import io.netty.channel.Channel;
+import io.netty.channel.ChannelHandlerContext;
+import io.netty.channel.ChannelInboundHandlerAdapter;
 
 /**
  * {@link MatchHost} with two bridge seats and no seat of its own. The first seat to join takes slot 0,
@@ -205,11 +208,53 @@ public class AgentHostedMatchTest {
                 "the seat reads the lobby as the host has it, where the slot is a new player's: " + st);
     }
 
+    /**
+     * During a game Forge keeps the slot of a seat whose connection breaks, and the seat's client comes back to the
+     * game. Forge's handler for the lost connection calls the server's lobby listener, which on a desktop host is
+     * its lobby screen, and logs what a handler throws and carries on (GameProtocolHandler.exceptionCaught).
+     */
+    @Test(timeOut = 300_000)
+    public void aSeatWhoseConnectionBreaksDuringAGameComesBackToIt() throws Exception {
+        host(true);
+        final BridgeHttp first = seat();
+        final BridgeHttp second = seat();
+        first.post("/sit", BridgeHttp.body("port", hostPort, "name", "FirstBot", "dck", DECK));
+        second.post("/sit", BridgeHttp.body("port", hostPort, "name", "SecondBot", "dck", DECK));
+        inGame(first, second);
+        openingHands(first, second);
+
+        final RemoteClient client = FServerManager.getInstance().getClientBySlotIndex(0);
+        final List<Throwable> thrown = new CopyOnWriteArrayList<>();
+        final Channel channel = channel(0);
+        channel.pipeline().addBefore(channel.pipeline().lastContext().name(), "thrown", new ChannelInboundHandlerAdapter() {
+            @Override
+            public void exceptionCaught(final ChannelHandlerContext ctx, final Throwable cause) {
+                thrown.add(cause);
+                ctx.fireExceptionCaught(cause);
+            }
+        });
+        channel.close();
+        AgentGameTest.waitFor("the other seat is told", 10_000, () -> chat(second).contains("FirstBot disconnected."));
+        AgentGameTest.waitFor("the seat is back", 30_000, () -> chat(second).contains("FirstBot has reconnected.") && "CONNECTED".equals(reconnectState(first)));
+        assertTrue(FServerManager.getInstance().getClientBySlotIndex(0) == client, "Forge kept the seat's client");
+        assertEquals(thrown, List.of(), "the host's handlers for the lost connection threw nothing");
+        AgentGameTest.waitFor("the seat has the game again", 30_000, () -> {
+            final JsonObject g = first.get("/game");
+            return g.get("inGame").getAsBoolean() && RiggedMatch.me(g).getAsJsonArray("hand").size() == 7;
+        });
+        endMatch(first, second);
+    }
+
     /** Closes the host's end of the connection of the seat in a slot. */
     private static void breakConnection(final int slot) throws Exception {
+        channel(slot).close();
+    }
+
+    /** The host's end of the connection of the seat in a slot. */
+    private static Channel channel(final int slot) throws Exception {
         final Field channel = RemoteClient.class.getDeclaredField("channel");
         channel.setAccessible(true);
-        ((Channel) channel.get(FServerManager.getInstance().getClientBySlotIndex(slot))).close();
+        return (Channel) channel.get(FServerManager.getInstance().getClientBySlotIndex(slot));
     }
 
     private static String reconnectState(final BridgeHttp seat) throws Exception {
