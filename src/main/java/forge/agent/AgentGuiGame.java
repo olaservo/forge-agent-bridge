@@ -662,7 +662,7 @@ final class AgentGuiGame extends SeatGuiGame {
         // "Waiting for ..." comes here too, from awaitNextInput, and is not a prompt of the host's.
         prompted |= !batching;
         displayChanges.incrementAndGet();
-        // Cancels the host's 250 ms timer that would replace this prompt with "Waiting for ...", as the desktop does.
+        // The desktop cancels its 250 ms timer for "Waiting for ..." here. This client starts none, see awaitNextInput.
         cancelAwaitNextInput();
         final String text = message == null ? "" : message;
         final boolean again = shownAgain(text, card);

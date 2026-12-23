@@ -69,9 +69,9 @@ import forge.util.NameGenerator;
  * last slots are played by Forge's AI. With {@code --draft} or {@code --sealed} it first runs that event for
  * the seats, as Forge's desktop host does from its Limited lobby, and the matches are played with the decks
  * built from its pools, two players at a time. {@code --tables N} then opens N more lobbies for two, each a host
- * of its own on the next port, which {@code --event-id} tells whose decks it takes. Run it like {@link AgentMain}, from the folder that holds Forge's {@code res}:
+ * of its own on the first free port from this host's plus 10, which {@code --event-id} tells whose decks it takes. Run it like {@link AgentMain}, from the folder that holds Forge's {@code res}:
  * {@code java -cp <this jar><path separator><forge jar> forge.agent.MatchHost [--port N] [--seats N] [--games N] [--ai N] [--ai-deck <file or name>]... [--limited]
- * [--draft | --sealed] [--set CODE | --cube NAME | --pool TYPE] [--choose TEXT]... [--variant NAME] [--pod N] [--timer SECONDS] [--grace SECONDS]
+ * [--draft | --sealed] [--set CODE | --cube NAME | --pool TYPE] [--choose TEXT]... [--variant NAME] [--rules TEXT] [--pod N] [--timer SECONDS] [--grace SECONDS]
  * [--tables N] [--event-id ID] [--copilot <seat name>] [--copilot-port N] [--copilot-session FILE] [--exit-with-parent]}.
  */
 public final class MatchHost {

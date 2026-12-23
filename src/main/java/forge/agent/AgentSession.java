@@ -144,12 +144,12 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
     private volatile int yieldSentForGame;
     /** The game for which the host was asked to list actionable cards. */
     private volatile int highlightsSentForGame;
-    /** The game after which the seat last sent the host continue or newMatch, by the count of games opened, and which. */
-    private volatile int decisionGame = -1;
-    private volatile NextGameDecision decision;
     /** When that was, and how long the host is given to take it up before an empty list is believed. */
     private volatile long highlightsSentAt;
     private static final long HIGHLIGHTS_SETTLE_MILLIS = 2000;
+    /** The game after which the seat last sent the host continue or newMatch, by the count of games opened, and which. */
+    private volatile int decisionGame = -1;
+    private volatile NextGameDecision decision;
     /** The count of the last prompt the bridge answered for the seat. */
     private final AtomicInteger answered = new AtomicInteger(-1);
     private static final ExecutorService ANSWERS = Executors.newSingleThreadExecutor(r -> {
