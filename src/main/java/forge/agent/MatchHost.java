@@ -1039,9 +1039,12 @@ public final class MatchHost {
             } catch (final IOException e) {
                 log("table " + number + ": " + e);
             }
-            openTables.remove(number);
-            if (!stopped) {
+            // The players hear of a table once it is ready and the event is over.
+            final boolean announced = openTables.remove(number) != null && eventOver;
+            if (announced && !stopped) {
                 say("Table " + number + " has closed.");
+            } else if (!stopped) {
+                log("table " + number + " ended before the players were told of it");
             }
         }, "MatchHost-Table-" + number);
         reader.setDaemon(true);
