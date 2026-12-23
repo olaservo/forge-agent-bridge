@@ -253,14 +253,25 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
             if (p.count() != count || p.waiting() || !p.okEnabled() || gui.answering != count) {
                 return;
             }
-            actingThread = Thread.currentThread();
             try {
-                controller().selectButtonOk();
+                sending(() -> controller().selectButtonOk());
             } catch (final RuntimeException e) {
                 System.err.println("[agent] could not pass the opponent's end step: " + e);
-            } finally {
-                actingThread = null;
             }
+        }
+    }
+
+    /**
+     * Sends an action to the host as the acting thread. Until it returns, a change on another thread does not send
+     * the seed or switch auto-pass on, and the next change tries again ({@link #sendYieldPrefsLocked}). Called
+     * holding {@code actLock}.
+     */
+    private void sending(final Runnable action) {
+        actingThread = Thread.currentThread();
+        try {
+            action.run();
+        } finally {
+            actingThread = null;
         }
     }
 
@@ -1195,18 +1206,13 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
             final StackItemView topBefore = top();
             final int sizeBefore = stackSize();
             long seen = revision.get();
-            actingThread = Thread.currentThread();
-            try {
-                send(action, id, color, opts);
-            } finally {
-                actingThread = null;
-            }
+            sending(() -> send(action, id, color, opts));
             settle(seen);
             final AgentGuiGame.Prompt pay = gui.prompt;
             // Not with a decision open, such as a choice of abilities the click brought up: the seat answers that first.
             if (opts.autoPay() && !deciding() && !pay.waiting() && pay.okEnabled() && autoLabel().equals(pay.okLabel())) {
                 seen = revision.get();
-                controller().selectButtonOk();
+                sending(() -> controller().selectButtonOk());
                 settle(seen);
             }
             final boolean click = !"ok".equals(action) && !"endTurn".equals(action);
@@ -1219,17 +1225,12 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
                     // so a card the host refused resolves nothing and does not end the turn.
                 } else if (!onlyOwnItemsOnStack()) {
                     // An opponent's item is under the seat's. One pass, and the seat is asked again about theirs.
-                    controller().selectButtonOk();
+                    sending(() -> controller().selectButtonOk());
                 } else if (click && opts.endTurn()) {
                     // The action cast a spell or activated an ability: the rest of the turn passes with it.
-                    actingThread = Thread.currentThread();
-                    try {
-                        send("endTurn", null, null, Act.PLAIN);
-                    } finally {
-                        actingThread = null;
-                    }
+                    sending(() -> send("endTurn", null, null, Act.PLAIN));
                 } else {
-                    controller().sendYieldUpdate(new YieldUpdate.StackYield(gui.getCurrentPlayer(), true, true));
+                    sending(() -> controller().sendYieldUpdate(new YieldUpdate.StackYield(gui.getCurrentPlayer(), true, true)));
                 }
                 settle(seen);
             }
