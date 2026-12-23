@@ -264,7 +264,12 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
     }
 
     private void changed() {
-        sendYieldPrefs(false);
+        try {
+            sendYieldPrefs(false);
+        } catch (final RuntimeException e) {
+            // The change still counts: the revision goes up and the callers that wait are woken.
+            System.err.println("[agent] could not send the seat's settings: " + e);
+        }
         final int ready = gui.answerReady;
         if (ready >= 0 && ready == gui.answering && answered.getAndSet(ready) != ready) {
             ANSWERS.execute(() -> answer(ready));
