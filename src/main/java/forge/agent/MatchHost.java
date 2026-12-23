@@ -364,6 +364,7 @@ public final class MatchHost {
         lobby = new ServerGameLobby();
         server.startServer(port);
         server.setLobby(lobby);
+        server.setLobbyListener(new NoScreen());
         lobby.setListener(new IUpdateable() {
             @Override
             public void update(final boolean fullUpdate) {
@@ -704,26 +705,36 @@ public final class MatchHost {
         return lobby.getSlot(i).getType() == LobbySlotType.REMOTE && server.getClientBySlotIndex(i) == null;
     }
 
+    /**
+     * The server's lobby listener, which on a desktop host is its lobby screen. Forge calls it unchecked when a
+     * player's connection breaks during a match (FServerManager.DeregisterClientHandler.channelInactive).
+     */
+    private static class NoScreen implements ILobbyListener {
+        @Override
+        public void message(final String source, final String message, final ChatMessage.MessageType type) {
+        }
+
+        @Override
+        public void update(final GameLobbyData state, final int slot) {
+        }
+
+        @Override
+        public void close() {
+        }
+
+        @Override
+        public ClientGameLobby getLobby() {
+            return null;
+        }
+    }
+
     /** Gives Forge a host command and returns what it said in chat, which is how it answers one. */
     private String askForge(final String command) {
         final String[] said = new String[1];
-        server.setLobbyListener(new ILobbyListener() {
+        server.setLobbyListener(new NoScreen() {
             @Override
             public void message(final String source, final String message, final ChatMessage.MessageType type) {
                 said[0] = message;
-            }
-
-            @Override
-            public void update(final GameLobbyData state, final int slot) {
-            }
-
-            @Override
-            public void close() {
-            }
-
-            @Override
-            public ClientGameLobby getLobby() {
-                return null;
             }
         });
         try {
@@ -732,7 +743,7 @@ public final class MatchHost {
             // Forge finds the record and then takes it, and a login in between leaves it nothing to take.
             log("a player logged in again as the host asked Forge to drop a slot");
         } finally {
-            server.setLobbyListener(null);
+            server.setLobbyListener(new NoScreen());
         }
         return said[0];
     }
@@ -1241,6 +1252,8 @@ public final class MatchHost {
         }
         server.setDraftHandler(null);
         server.stopServer();
+        // After the server has stopped: its handler for a connection that broke just before still calls the listener.
+        server.setLobbyListener(null);
         releaseDialogs();
     }
 
@@ -1357,7 +1370,8 @@ public final class MatchHost {
 
     /**
      * Tells each player who joins, in chat, which slots Forge's AI plays and with which deck, and what the event is
-     * until it is over. A player who joins during it is also sent the lobby. Each is told the host's Forge build last.
+     * until it is over. A player who joins during it is also sent the lobby. Each is told the host's Forge build last,
+     * and with no event is sent the lobby after it.
      */
     private void tellJoiners() {
         for (int i = 0; i < lobby.getNumberOfSlots(); i++) {
@@ -1400,6 +1414,11 @@ public final class MatchHost {
                     server.sendToSlot(i, new MessageEvent(slot.getName() + " is Forge's AI" + plays));
                 }
                 server.sendToSlot(i, new MessageEvent(FORGE_BUILD + Versions.forge() + ". Every player needs the same build."));
+                if (event == null) {
+                    // With no event this is the line a bridge ends its client's reconnect on, and the client
+                    // dropped the lobby Forge sent before it.
+                    server.updateLobbyState();
+                }
             }
         }
     }
