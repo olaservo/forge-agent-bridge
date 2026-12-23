@@ -3,15 +3,18 @@ package forge.agent;
 import java.io.File;
 import java.lang.reflect.Method;
 import java.net.ConnectException;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Deque;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -111,7 +114,11 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
     record ChatLine(String from, String text) {
     }
 
-    final List<ChatLine> chat = new CopyOnWriteArrayList<>();
+    /** How many chat lines the status holds. */
+    private static final int CHAT_LINES = 20;
+    /** The last chat lines, and how many there have been in all. Both under the lock of {@code chat}. */
+    private final Deque<ChatLine> chat = new ArrayDeque<>();
+    private int chatCount;
 
     // draft
     /** Replaced under {@code draftLock}: draft events arrive on the network thread and a pick on an HTTP thread. */
@@ -199,11 +206,23 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
      * apart by comparing with their own translation. These match a host that runs in the bridge's language.
      */
     private static String endTurnLabel() {
-        return Localizer.getInstance().getMessage("lblEndTurn");
+        return label("lblEndTurn");
     }
 
     static String priorityPrefix() {
-        return Localizer.getInstance().getMessage("lblPriority") + ": ";
+        return label("lblPriority") + ": ";
+    }
+
+    /** Forge's text for each label asked for so far. Forge builds a MessageFormat each time it is asked for one. */
+    private static final Map<String, String> LABELS = new ConcurrentHashMap<>();
+
+    static {
+        // Forge calls this when its language is set, which FModel.initialize does.
+        Localizer.getInstance().registerObserver(LABELS::clear);
+    }
+
+    private static String label(final String key) {
+        return LABELS.computeIfAbsent(key, k -> Localizer.getInstance().getMessage(k));
     }
 
     private static final long SEAT_WAIT_MILLIS = 10_000;
@@ -457,6 +476,14 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
         return lobbyData != null && slot >= 0 && slot < lobby.getNumberOfSlots() && lobby.getSlot(slot).isReady();
     }
 
+    /**
+     * Waits while a prompt is kept back for its selection. The host has that prompt up, and the seat reads the
+     * one before it, so an action checked now would be checked against the wrong prompt.
+     */
+    private void awaitHeldPrompt() throws InterruptedException {
+        awaitUntil(() -> !gui.holdsPrompt(), AgentGuiGame.HELD_PROMPT_WAIT_MS);
+    }
+
     private void awaitUntil(final BooleanSupplier done, final long timeoutMillis) throws InterruptedException {
         final long deadline = System.currentTimeMillis() + timeoutMillis;
         while (true) {
@@ -473,7 +500,13 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
 
     @Override
     public void message(final String source, final String message, final ChatMessage.MessageType type) {
-        chat.add(new ChatLine(source, message));
+        synchronized (chat) {
+            if (chat.size() == CHAT_LINES) {
+                chat.removeFirst();
+            }
+            chat.addLast(new ChatLine(source, message));
+            chatCount++;
+        }
         if (source == null && followsTable) {
             final TableSeat held = table;
             final TableSeat given = TableSeat.of(message, host, held, this::changed);
@@ -1189,7 +1222,7 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
                 Thread.sleep(clear);
             }
             // A prompt kept back for its selection is the one the host has up: the action is checked against it.
-            gui.awaitHeldPrompt();
+            awaitHeldPrompt();
             if (opts.at() != null && opts.at() != gui.prompt.count()) {
                 return Acted.STALE;
             }
@@ -1232,7 +1265,7 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
                 settle(seen);
             }
             // The answer is read after this: a prompt the action brought up is in it.
-            gui.awaitHeldPrompt();
+            awaitHeldPrompt();
             return before != null && before.equals(view()) ? Acted.UNCHANGED : Acted.SENT;
         }
     }
@@ -1251,7 +1284,7 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
     }
 
     private static String autoLabel() {
-        return Localizer.getInstance().getMessage("lblAuto");
+        return label("lblAuto");
     }
 
     /** True while the seat is offered priority and the top of the stack is its own spell or ability. */
@@ -1548,9 +1581,10 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
             m.put("table", seat.summary());
         }
         m.put("game", gameSnapshot(false));
-        final List<ChatLine> lines = List.copyOf(chat);
-        m.put("chat", Snapshots.tail(lines, 20));
-        m.put("chatCount", lines.size());
+        synchronized (chat) {
+            m.put("chat", new ArrayList<>(chat));
+            m.put("chatCount", chatCount);
+        }
         return m;
     }
 

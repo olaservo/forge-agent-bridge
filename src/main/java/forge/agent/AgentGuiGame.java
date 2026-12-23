@@ -111,6 +111,8 @@ final class AgentGuiGame extends SeatGuiGame {
     volatile int answerReady = -1;
     /** How long a prompt that no button answers is kept back for its selection. */
     private static final long SELECTION_WAIT_MS = 250;
+    /** How long an action waits for a prompt that is kept back. */
+    static final long HELD_PROMPT_WAIT_MS = 2 * SELECTION_WAIT_MS;
     /** The prompt being built. Written on the Agent-EDT thread only, like every display call. */
     private Prompt next = prompt;
     /** Counts the clicks and answers sent to the host. */
@@ -198,15 +200,9 @@ final class AgentGuiGame extends SeatGuiGame {
         changed();
     }
 
-    /**
-     * Waits while a prompt is kept back for its selection. The host has that prompt up, and the seat reads the
-     * one before it, so an action checked now would be checked against the wrong prompt.
-     */
-    void awaitHeldPrompt() throws InterruptedException {
-        final long deadline = System.currentTimeMillis() + 2 * SELECTION_WAIT_MS;
-        while (holding && System.currentTimeMillis() < deadline) {
-            Thread.sleep(10);
-        }
+    /** True while a prompt is kept back for its selection. A change is published when it is shown. */
+    boolean holdsPrompt() {
+        return holding;
     }
 
     /**
@@ -797,7 +793,7 @@ final class AgentGuiGame extends SeatGuiGame {
             matchDeck = Sideboarding.of(lobbyDeck.get());
             sideboardChange = null;
         }
-        logStart = gv == null || gv.getGameLog() == null ? 0 : gv.getGameLog().getAllEntries().size();
+        logStart = gv == null || gv.getGameLog() == null ? 0 : gv.getGameLog().size();
         prompted = false;
         gamesOpened++;
         changed();

@@ -361,7 +361,7 @@ final class Snapshots {
         m.put("messages", tail(gui.messages, 10));
         // Counts for a caller that wants only what is new: messages this game, and lines in the game log.
         m.put("messageCount", gui.messages.size());
-        m.put("logCount", gv == null || gv.getGameLog() == null ? 0 : gv.getGameLog().getAllEntries().size());
+        m.put("logCount", gv == null || gv.getGameLog() == null ? 0 : gv.getGameLog().size());
         m.put("logStart", gui.logStart);
         // Goes up each time the host opens a game for the seat, so a caller can tell a new game from the one it knows.
         m.put("gamesOpened", gui.gamesOpened);
