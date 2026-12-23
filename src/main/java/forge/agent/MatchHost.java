@@ -305,7 +305,7 @@ public final class MatchHost {
                 return;
             }
         }
-        Runtime.getRuntime().addShutdownHook(new Thread(host::close, "MatchHost-Shutdown"));
+        Runtime.getRuntime().addShutdownHook(new Thread(host::closeOwn, "MatchHost-Shutdown"));
         for (int i = seats - ai; i < seats; i++) {
             System.out.println("MATCH_HOST_AI slot=" + i + " name=" + lobby.getSlot(i).getName() + " deck=" + (event == null ? lobby.getSlot(i).getDeckName() : ""));
         }
@@ -1186,15 +1186,19 @@ public final class MatchHost {
 
     /** Runs the event if there is one, then starts a match each time the seats are ready, until {@link #close}. */
     void run() throws InterruptedException {
-        if (event != null) {
-            try {
+        try {
+            if (event != null) {
                 runEvent();
-            } catch (final RuntimeException e) {
-                // No lobby is left open that nothing drives.
-                close();
-                throw e;
             }
+            runMatches();
+        } catch (final RuntimeException e) {
+            // No lobby is left open that nothing drives.
+            close();
+            throw e;
         }
+    }
+
+    private void runMatches() throws InterruptedException {
         // After a match, the seats still read as ready until they leave it, so the next match waits for one to unready.
         boolean played = false;
         while (!stopped) {
@@ -1234,21 +1238,52 @@ public final class MatchHost {
     }
 
     void close() {
+        closeOwn();
+        try {
+            stopForge();
+        } catch (final RuntimeException e) {
+            log("Forge's server did not stop: " + e);
+            // stopForge did not get to them.
+            releaseDialogs();
+        }
+    }
+
+    /**
+     * Stops what is the host's own: the draft's page, the copilot, a running draft's clocks and the tables. One that
+     * fails does not keep the others running. This is all the shutdown hook runs: Forge's server has a hook of its
+     * own that stops it, and stopServer called from another hook ends in "Shutdown in progress".
+     */
+    private void closeOwn() {
         stopped = true;
-        if (table != null) {
-            table.stop();
+        closing("the draft's page", () -> {
+            if (table != null) {
+                table.stop();
+            }
+        });
+        closing("the copilot", () -> {
+            if (copilot != null) {
+                copilot.stop();
+            }
+        });
+        closing("the draft's clocks", () -> {
+            // A draft that is still running has pick and grace clocks of its own, which stopServer leaves running.
+            final BoosterDraftHost draftHost = lobby == null ? null : lobby.getDraftHost();
+            if (draftHost != null) {
+                draftHost.shutdown();
+            }
+        });
+        closing("the tables", () -> tableHosts.forEach(Process::destroy));
+    }
+
+    private static void closing(final String what, final Runnable step) {
+        try {
+            step.run();
+        } catch (final RuntimeException e) {
+            log("could not stop " + what + ": " + e);
         }
-        if (copilot != null) {
-            copilot.stop();
-        }
-        // A draft that is still running has pick and grace clocks of its own, which stopServer leaves running.
-        final BoosterDraftHost draftHost = lobby == null ? null : lobby.getDraftHost();
-        if (draftHost != null) {
-            draftHost.shutdown();
-        }
-        for (final Process p : tableHosts) {
-            p.destroy();
-        }
+    }
+
+    private void stopForge() {
         server.setDraftHandler(null);
         server.stopServer();
         releaseDialogs();

@@ -5,8 +5,11 @@ import static org.testng.Assert.assertFalse;
 import static org.testng.Assert.assertNull;
 import static org.testng.Assert.assertTrue;
 
+import java.io.IOException;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.ServerSocket;
+import java.net.Socket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -25,6 +28,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.testng.annotations.AfterMethod;
 import org.testng.annotations.BeforeClass;
@@ -607,6 +611,43 @@ public class CopilotHostTest {
         seat.http.post("/sit", BridgeHttp.body("port", hostPort, "name", WATCHED, "dck", WATCHED_DECK));
         Thread.sleep(2_500);
         assertFalse(chat(seat.http).contains("copilot"), "no chat line about a copilot: " + chat(seat.http));
+    }
+
+    /** A copilot that was never started has no lobby to look at, so the host's loop fails as the match would start. */
+    @Test(timeOut = 120_000)
+    public void aFailureInTheMatchLoopClosesTheHost() throws Exception {
+        hostPort = RiggedMatch.freePort();
+        host = new MatchHost(hostPort, 2, true);
+        lobby = host.open();
+        host.copilot = new Copilot(WATCHED, 0, TOKEN);
+        final AtomicReference<RuntimeException> failure = new AtomicReference<>();
+        loop = new Thread(() -> {
+            try {
+                host.run();
+            } catch (final InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } catch (final RuntimeException e) {
+                failure.set(e);
+            }
+        }, "MatchHost-Test");
+        loop.setDaemon(true);
+        loop.start();
+        final Seat watched = new Seat(WATCHED, "Mountain", false, new String[0], new int[0]);
+        final Seat opponent = new Seat(OPPONENT, "Forest", false, new String[0], new int[0]);
+        watched.http.post("/sit", BridgeHttp.body("port", hostPort, "name", WATCHED, "dck", WATCHED_DECK));
+        opponent.http.post("/sit", BridgeHttp.body("port", hostPort, "name", OPPONENT, "dck", OPPONENT_DECK));
+
+        loop.join(30_000);
+        assertFalse(loop.isAlive(), "the host's loop ended");
+        assertTrue(failure.get() != null, "with the failure");
+        AgentGameTest.waitFor("the host no longer listens", 20_000, () -> {
+            try (Socket socket = new Socket()) {
+                socket.connect(new InetSocketAddress("127.0.0.1", hostPort), 1_000);
+                return false;
+            } catch (final IOException e) {
+                return true;
+            }
+        });
     }
 
     /** The host as a program starts it, in a process of its own: its lobby is open when the copilot's port turns out to be taken. */
