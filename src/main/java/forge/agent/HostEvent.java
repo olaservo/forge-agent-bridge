@@ -3,6 +3,7 @@ package forge.agent;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.stream.Stream;
 
 import forge.card.CardEdition;
 import forge.gamemodes.limited.LimitedPoolType;
@@ -84,58 +85,36 @@ final class HostEvent {
         return isDraft() ? "draft" : "sealed";
     }
 
-    /**
-     * Reads {@code --draft} or {@code --sealed} and the options that go with them. Null when neither is given.
-     * An option that does not fit is an IllegalArgumentException.
-     */
+    /** The event of a command line, as {@link HostOptions} reads it. */
     static HostEvent fromArgs(final String[] args) {
-        EventFormat format = null;
-        String pool = null;
-        String set = null;
-        String cube = null;
+        return HostOptions.parse(args).event();
+    }
+
+    /**
+     * The event that {@code --draft} or {@code --sealed} and the options that go with them ask for. Null when
+     * neither is given. An option that does not fit is an IllegalArgumentException.
+     */
+    static HostEvent from(final HostOptions.Given given) {
+        if (given.all("--draft").size() + given.all("--sealed").size() > 1) {
+            throw new IllegalArgumentException("--draft and --sealed are one or the other");
+        }
+        final EventFormat format = given.has("--draft") ? EventFormat.BOOSTER_DRAFT : given.has("--sealed") ? EventFormat.SEALED : null;
+        String pool = given.text("--pool");
+        final String set = given.text("--set");
+        final String cube = given.text("--cube");
         SequenceDraft.Variant variant = null;
         TableDraft.Format table = null;
-        String rules = null;
-        final List<String> answers = new ArrayList<>();
-        int pod = 0;
-        int timer = 0;
-        int grace = 120;
-        boolean eventOption = false;
-        for (int i = 0; i < args.length; i++) {
-            if ("--draft".equals(args[i]) || "--sealed".equals(args[i])) {
-                if (format != null) {
-                    throw new IllegalArgumentException("--draft and --sealed are one or the other");
-                }
-                format = "--draft".equals(args[i]) ? EventFormat.BOOSTER_DRAFT : EventFormat.SEALED;
-            } else if ("--variant".equals(args[i]) && i + 1 == args.length) {
-                throw new IllegalArgumentException("--variant takes a name: " + SequenceDraft.Variant.options());
-            } else if (i + 1 == args.length) {
-                if (List.of("--pool", "--set", "--cube", "--rules", "--choose", "--pod", "--timer", "--grace").contains(args[i])) {
-                    throw new IllegalArgumentException(args[i] + " takes a value");
-                }
-            } else {
-                switch (args[i]) {
-                    case "--pool" -> pool = args[++i];
-                    case "--set" -> set = args[++i];
-                    case "--cube" -> cube = args[++i];
-                    case "--variant" -> {
-                        table = TableDraft.Format.named(args[++i]);
-                        variant = table == null ? SequenceDraft.Variant.named(args[i]) : null;
-                    }
-                    case "--rules" -> rules = args[++i].strip().replaceAll("\\s+", " ");
-                    case "--choose" -> answers.add(args[++i]);
-                    case "--pod" -> pod = Integer.parseInt(args[++i]);
-                    case "--timer" -> timer = Integer.parseInt(args[++i]);
-                    case "--grace" -> grace = Integer.parseInt(args[++i]);
-                    default -> {
-                        continue;
-                    }
-                }
-                eventOption = true;
-            }
+        for (final String name : given.all("--variant")) {
+            table = TableDraft.Format.named(name);
+            variant = table == null ? SequenceDraft.Variant.named(name) : null;
         }
+        final String rules = given.has("--rules") ? given.text("--rules").strip().replaceAll("\\s+", " ") : null;
+        final List<String> answers = new ArrayList<>(given.all("--choose"));
+        int pod = given.number("--pod", 0);
+        final int timer = given.number("--timer", 0);
+        final int grace = given.number("--grace", 120);
         if (format == null) {
-            if (eventOption) {
+            if (Stream.of("--pool", "--set", "--cube", "--variant", "--rules", "--choose", "--pod", "--timer", "--grace").anyMatch(given::has)) {
                 throw new IllegalArgumentException("--pool, --set, --cube, --variant, --rules, --choose, --pod, --timer and --grace go with --draft or --sealed");
             }
             return null;

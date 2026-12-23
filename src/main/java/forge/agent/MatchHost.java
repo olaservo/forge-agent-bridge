@@ -153,15 +153,9 @@ public final class MatchHost {
 
     /** @param event a draft or sealed event to run before the matches, or null. With one the lobby is a Limited lobby. */
     MatchHost(final int port, final int seats, final boolean limited, final int games, final int ai, final List<String> aiDecks, final HostEvent event) {
-        if (seats < 2 || seats > MAX_SEATS) {
-            throw new IllegalArgumentException("--seats takes 2 to " + MAX_SEATS + ", got " + seats);
-        }
-        final String problem = aiProblem(seats, limited, ai, aiDecks.size(), event != null);
+        final String problem = seatsProblem(seats, limited, ai, aiDecks.size(), event);
         if (problem != null) {
             throw new IllegalArgumentException(problem);
-        }
-        if (event != null && event.seatsProblem(seats, ai) != null) {
-            throw new IllegalArgumentException(event.seatsProblem(seats, ai));
         }
         this.port = port;
         this.seats = seats;
@@ -170,6 +164,15 @@ public final class MatchHost {
         this.ai = ai;
         this.aiDecks = List.copyOf(aiDecks);
         this.event = event;
+    }
+
+    /** Why a host cannot have these seats, or null. The constructor and {@link HostOptions} both ask here. */
+    static String seatsProblem(final int seats, final boolean limited, final int ai, final int aiDecks, final HostEvent event) {
+        if (seats < 2 || seats > MAX_SEATS) {
+            return "--seats takes 2 to " + MAX_SEATS + ", got " + seats;
+        }
+        final String problem = aiProblem(seats, limited, ai, aiDecks, event != null);
+        return problem != null || event == null ? problem : event.seatsProblem(seats, ai);
     }
 
     /** Why these AI seats cannot be hosted, or null. */
@@ -209,64 +212,24 @@ public final class MatchHost {
     }
 
     public static void main(final String[] args) throws Exception {
-        int port = 36743;
-        int seats = 2;
-        boolean limited = false;
-        int games = 1;
-        int ai = 0;
-        int tables = 0;
-        String eventId = null;
-        final List<String> aiDecks = new ArrayList<>();
-        for (int i = 0; i < args.length; i++) {
-            if ("--limited".equals(args[i])) {
-                limited = true;
-            } else if ("--port".equals(args[i]) && i + 1 < args.length) {
-                port = Integer.parseInt(args[++i]);
-            } else if ("--seats".equals(args[i]) && i + 1 < args.length) {
-                seats = Integer.parseInt(args[++i]);
-            } else if ("--games".equals(args[i]) && i + 1 < args.length) {
-                games = Integer.parseInt(args[++i]);
-            } else if ("--ai".equals(args[i]) && i + 1 < args.length) {
-                ai = Integer.parseInt(args[++i]);
-            } else if ("--ai-deck".equals(args[i]) && i + 1 < args.length) {
-                aiDecks.add(args[++i]);
-            } else if ("--tables".equals(args[i]) && i + 1 < args.length) {
-                tables = Integer.parseInt(args[++i]);
-            } else if ("--event-id".equals(args[i]) && i + 1 < args.length) {
-                eventId = args[++i];
-                limited = true;
-            } else if (ParentWatch.FLAG.equals(args[i])) {
-                ParentWatch.exitWithParent("[match-host]");
-            }
-        }
-        if (seats < 2 || seats > MAX_SEATS) {
-            System.err.println("[match-host] --seats takes 2 to " + MAX_SEATS + ", got " + seats);
-            System.exit(2);
-        }
-        if (games != 1 && games != 3 && games != 5) {
-            System.err.println("[match-host] --games takes 1, 3 or 5, got " + games);
-            System.exit(2);
-        }
-        HostEvent event = null;
-        Copilot copilot = null;
+        final HostOptions options;
         try {
-            event = HostEvent.fromArgs(args);
-            copilot = Copilot.fromArgs(args);
+            options = HostOptions.parse(args);
         } catch (final IllegalArgumentException e) {
             System.err.println("[match-host] " + e.getMessage());
             System.exit(2);
+            return;
         }
-        String aiProblem = aiProblem(seats, limited, ai, aiDecks.size(), event != null);
-        if (aiProblem == null && event != null) {
-            aiProblem = event.seatsProblem(seats, ai);
+        if (options.exitWithParent()) {
+            ParentWatch.exitWithParent("[match-host]");
         }
-        if (aiProblem == null) {
-            aiProblem = tablesProblem(tables, eventId, event != null);
-        }
-        if (aiProblem != null) {
-            System.err.println("[match-host] " + aiProblem);
-            System.exit(2);
-        }
+        final int port = options.port();
+        final int seats = options.seats();
+        final int games = options.games();
+        final int ai = options.ai();
+        final int tables = options.tables();
+        final HostEvent event = options.event();
+        final Copilot copilot = options.copilot();
 
         GuiBase.setInterface(new AgentGuiBase());
         System.err.println("[match-host] loading card database");
@@ -277,9 +240,9 @@ public final class MatchHost {
         });
         FModel.getNetPreferences().setPref(FNetPref.UPnP, "NEVER");
 
-        final MatchHost host = new MatchHost(port, seats, limited, games, ai, aiDecks, event);
+        final MatchHost host = new MatchHost(port, seats, options.limited(), games, ai, options.aiDecks(), event);
         host.tables = tables;
-        host.deckEvent = eventId;
+        host.deckEvent = options.eventId();
         final ServerGameLobby lobby;
         try {
             lobby = host.open();
