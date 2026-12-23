@@ -31,12 +31,9 @@ import forge.gamemodes.net.EventPhase;
 import forge.gamemodes.net.draft.BoosterDraftHost;
 import forge.gamemodes.net.server.FServerManager;
 import forge.gamemodes.net.server.ServerGameLobby;
-import forge.gui.GuiBase;
 import forge.interfaces.IUpdateable;
 import forge.item.PaperCard;
 import forge.localinstance.properties.ForgeConstants;
-import forge.localinstance.properties.ForgeNetPreferences.FNetPref;
-import forge.localinstance.properties.ForgePreferences.FPref;
 import forge.model.FModel;
 
 /**
@@ -68,13 +65,7 @@ public class AgentSequenceDraftTest {
 
     @BeforeClass
     public void initializeModel() {
-        GuiBase.setInterface(new AgentGuiBase());
-        FModel.initialize(null, preferences -> {
-            preferences.setPref(FPref.LOAD_CARD_SCRIPTS_LAZILY, false);
-            preferences.setPref(FPref.UI_LANGUAGE, "en-US");
-            return null;
-        });
-        FModel.getNetPreferences().setPref(FNetPref.UPnP, "NEVER");
+        RiggedMatch.initializeModel();
     }
 
     @AfterMethod(alwaysRun = true)

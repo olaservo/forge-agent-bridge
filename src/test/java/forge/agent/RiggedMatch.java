@@ -32,8 +32,10 @@ import forge.gamemodes.net.server.ServerGameLobby;
 import forge.gui.GuiBase;
 import forge.interfaces.IUpdateable;
 import forge.localinstance.properties.ForgeNetPreferences.FNetPref;
+import forge.localinstance.properties.ForgePreferences;
 import forge.localinstance.properties.ForgePreferences.FPref;
 import forge.model.FModel;
+import forge.player.GamePlayerUtil;
 import forge.player.PlayerControllerHuman;
 import io.netty.channel.Channel;
 
@@ -49,6 +51,8 @@ final class RiggedMatch {
     private static final int LOW_LIFE = 10;
     /** True when the tests run on Forge 2.0.16, for what a later Forge does in another way. */
     static final boolean FORGE_2_0_16 = "2.0.16".equals(System.getProperty("forge.api"));
+    /** True once FModel.initialize has run in this JVM. */
+    private static boolean modelLoaded;
 
     ServerGameLobby lobby;
     int hostPort;
@@ -60,21 +64,37 @@ final class RiggedMatch {
     private long seen = -1;
     private int quiet;
 
-    /** Forge's model with the preferences the tests rely on, whatever the Forge profile on this machine holds. */
+    /**
+     * Forge's model with the preferences the tests rely on, whatever the Forge profile on this machine holds. The
+     * cards are loaded once for the JVM. Each class that asks gets the preferences set again, since a test can
+     * change one and every test in this JVM shares them.
+     */
     static void initializeModel() {
         GuiBase.setInterface(new AgentGuiBase());
-        FModel.initialize(null, preferences -> {
-            preferences.setPref(FPref.LOAD_CARD_SCRIPTS_LAZILY, false);
-            preferences.setPref(FPref.UI_LANGUAGE, "en-US");
-            preferences.setPref(FPref.PLAYER_NAME, HOST); // a blank name pops a Swing input dialog at match start
-            preferences.setPref(FPref.UI_ENABLE_SOUNDS, false);
-            preferences.setPref(FPref.UI_ENABLE_MUSIC, false);
-            // The desktop default. With it on, the host sends scry through manipulateCardList and a library
-            // search as a selection.
-            preferences.setPref(FPref.UI_SELECT_FROM_CARD_DISPLAYS, true);
-            return null;
-        });
+        if (modelLoaded) {
+            setPreferences(FModel.getPreferences());
+            // FModel.initialize gives Forge's own player the name in the preference.
+            GamePlayerUtil.getGuiPlayer().setName(HOST);
+        } else {
+            FModel.initialize(null, preferences -> {
+                // Forge reads these two as it loads.
+                preferences.setPref(FPref.LOAD_CARD_SCRIPTS_LAZILY, false);
+                preferences.setPref(FPref.UI_LANGUAGE, "en-US");
+                setPreferences(preferences);
+                return null;
+            });
+            modelLoaded = true;
+        }
         FModel.getNetPreferences().setPref(FNetPref.UPnP, "NEVER");
+    }
+
+    private static void setPreferences(final ForgePreferences preferences) {
+        preferences.setPref(FPref.PLAYER_NAME, HOST); // a blank name pops a Swing input dialog at match start
+        preferences.setPref(FPref.UI_ENABLE_SOUNDS, false);
+        preferences.setPref(FPref.UI_ENABLE_MUSIC, false);
+        // The desktop default. With it on, the host sends scry through manipulateCardList and a library
+        // search as a selection.
+        preferences.setPref(FPref.UI_SELECT_FROM_CARD_DISPLAYS, true);
     }
 
     static int freePort() throws Exception {
