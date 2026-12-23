@@ -507,9 +507,10 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
             // The host held the seat for a drafter who came back after the last pick.
             endReconnect();
         } else if (source == null && message != null && (message.equals(name + " joined the lobby.")
-                || message.startsWith(EVENT_NOTICE) || message.contains(EVENT_OVER))) {
+                || message.startsWith(EVENT_NOTICE) || message.contains(EVENT_OVER) || message.startsWith(MatchHost.FORGE_BUILD))) {
             // With no draft or match running the host frees the slot of a player who drops, and one who comes back
-            // joins as a new player. Forge says so for every slot but the first, MatchHost to each who joins.
+            // joins as a new player. Forge says so for every slot but the first, MatchHost to each who joins: what
+            // its event is, and in a lobby with no event the Forge build it runs.
             if (endReconnect()) {
                 // The slot it was sent to is gone.
                 lobbyDeck = null;
