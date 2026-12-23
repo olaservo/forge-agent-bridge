@@ -41,6 +41,8 @@ public final class AgentBridge {
     private static final int DEFAULT_HOST_PORT = 36743;
     private static final String DEFAULT_NAME = "Agent";
     private static final Set<String> LOCAL_HOSTS = Set.of("127.0.0.1", "localhost", "[::1]");
+    /** What a deck's text lacks when Forge can make no deck of it. */
+    private static final String NAMELESS = " needs a [metadata] section with a Name=<deck name> line";
 
     private final AgentSession session = new AgentSession();
     private final Gson gson = new GsonBuilder().serializeNulls().disableHtmlEscaping().create();
@@ -282,27 +284,51 @@ public final class AgentBridge {
     /** A relative path is read from the working directory, the folder that holds Forge's res. */
     static Deck readDeckFile(final String path) {
         final File file = new File(path);
-        final Deck deck = file.isFile() ? DeckSerializer.fromFile(file) : null;
-        if (deck == null) {
+        if (!file.isFile()) {
             throw new IllegalArgumentException("no deck file at '" + file.getAbsolutePath() + "'");
+        }
+        Deck deck = null;
+        try {
+            deck = DeckSerializer.fromFile(file);
+        } catch (final NullPointerException e) {
+            // Forge names the deck from its [metadata] section, and fails this way on a section with no name.
+        }
+        if (deck == null) {
+            throw new IllegalArgumentException("the deck file '" + file.getAbsolutePath() + "'" + NAMELESS);
         }
         return deck;
     }
 
+    /**
+     * The deck in the text of a dck file. Forge makes none from text with no [metadata] section and throws a
+     * NullPointerException on one with no name (DeckSerializer.fromSections), so the name is looked for first.
+     */
+    static Deck deckOf(final String text) {
+        final Map<String, List<String>> sections = new LinkedHashMap<>();
+        String current = "metadata";
+        for (final String line : text.split("\\r?\\n")) {
+            final String t = line.trim();
+            if (t.startsWith("[") && t.endsWith("]")) {
+                current = t.substring(1, t.length() - 1).toLowerCase();
+                sections.computeIfAbsent(current, k -> new ArrayList<>());
+            } else if (!t.isEmpty()) {
+                sections.computeIfAbsent(current, k -> new ArrayList<>()).add(t);
+            }
+        }
+        boolean named = false;
+        for (final String line : sections.getOrDefault("metadata", List.of())) {
+            // As Forge reads the section: the key is what comes before the first equals sign, in any case.
+            named |= "Name".equalsIgnoreCase(line.split("=", 2)[0].trim());
+        }
+        if (!named) {
+            throw new IllegalArgumentException("the dck text" + NAMELESS);
+        }
+        return DeckSerializer.fromSections(sections);
+    }
+
     private Deck resolveDeck(final String name, final String text) {
         if (text != null) {
-            final Map<String, List<String>> sections = new LinkedHashMap<>();
-            String current = "metadata";
-            for (final String line : text.split("\\r?\\n")) {
-                final String t = line.trim();
-                if (t.startsWith("[") && t.endsWith("]")) {
-                    current = t.substring(1, t.length() - 1).toLowerCase();
-                    sections.computeIfAbsent(current, k -> new ArrayList<>());
-                } else if (!t.isEmpty()) {
-                    sections.computeIfAbsent(current, k -> new ArrayList<>()).add(t);
-                }
-            }
-            return DeckSerializer.fromSections(sections);
+            return deckOf(text);
         }
         if (name == null) {
             if (session.pool() != null) {
