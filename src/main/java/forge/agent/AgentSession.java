@@ -1518,11 +1518,13 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
         build.put("forge", Versions.forge());
         m.put("build", build);
         final Map<String, Object> conn = new LinkedHashMap<>();
-        conn.put("connected", connected && client != null);
+        // Read once: a disconnect can come between two reads.
+        final FGameClient c = client;
+        conn.put("connected", connected && c != null);
         conn.put("host", host);
         conn.put("port", port);
         conn.put("name", name);
-        conn.put("reconnectState", client == null ? null : client.getReconnectState().name());
+        conn.put("reconnectState", c == null ? null : c.getReconnectState().name());
         conn.put("closeReason", closeReason);
         m.put("connection", conn);
         m.put("lobby", lobbySnapshot());
