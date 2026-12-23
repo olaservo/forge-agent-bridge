@@ -473,9 +473,9 @@ function draw() {
 
 // ---- The host ----
 
-/** Answers can come out of order: one that is older than what is shown is dropped. */
+/** Answers can come out of order, and a wait that ends with no change answers what is shown: only a newer one is drawn. */
 function show(next) {
-  if (state && next.revision < state.revision) return;
+  if (state && next.revision <= state.revision) return;
   if (!state || next.at !== state.at) {
     line = null;
     selected = new Map();
