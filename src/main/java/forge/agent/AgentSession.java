@@ -219,10 +219,6 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
     /** The thread that is sending an action to the host, or null. */
     private volatile Thread actingThread;
 
-    long revision() {
-        return revision.get();
-    }
-
     /**
      * The opponent's end step with an empty stack and no card the host lists as playable. Auto-pass is off by
      * then, so that the setting has reached the host before the seat's own main phase, and the host asks. The
