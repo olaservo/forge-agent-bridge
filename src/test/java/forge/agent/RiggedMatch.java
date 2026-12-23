@@ -2,6 +2,7 @@ package forge.agent;
 
 import static org.testng.Assert.assertNotNull;
 
+import java.io.IOException;
 import java.lang.reflect.Field;
 import java.net.ServerSocket;
 import java.util.ArrayList;
@@ -42,7 +43,7 @@ import io.netty.channel.Channel;
 /**
  * One in-process match for a test that needs a single situation: the host seat is the AI with a
  * random deck, the bridge takes the other seat as "AgentBot" with the deck given. The host listens
- * on a free port, so these tests can run beside each other and beside the ones with fixed ports.
+ * on a free port, so these tests can run beside each other.
  */
 final class RiggedMatch {
 
@@ -57,6 +58,11 @@ final class RiggedMatch {
     static final long START_DELAY_MILLIS = 300;
     /** A wait that outlasts that delay and the host's look at the lobby before it, for a test that nothing started. */
     static final long PAST_START_DELAY_MILLIS = 1_500;
+    /** The ports the tests host on. Linux gives the ports from 32768 on to outgoing connections, and Windows those from 49152 on. */
+    private static final int FIRST_PORT = 24_000;
+    private static final int LAST_PORT = 32_767;
+    /** The next port to try. It starts at a place of this process's own, so that two JVMs on one machine do not try the same ports in step. */
+    private static int nextPort = FIRST_PORT + (int) (ProcessHandle.current().pid() % 4_000);
 
     ServerGameLobby lobby;
     int hostPort;
@@ -101,9 +107,36 @@ final class RiggedMatch {
         preferences.setPref(FPref.UI_SELECT_FROM_CARD_DISPLAYS, true);
     }
 
-    static int freePort() throws Exception {
-        try (ServerSocket s = new ServerSocket(0)) {
-            return s.getLocalPort();
+    /** A port for a host: nothing listens on it, and no other test in this JVM is given it. */
+    static int freePort() {
+        return freePorts(1);
+    }
+
+    /**
+     * The first of {@code count} such ports in a row, for a host that takes more than its own: a {@link MatchHost}
+     * serves a draft's page on the port after its own, and opens its tables on the ports from ten after it.
+     */
+    static synchronized int freePorts(final int count) {
+        while (nextPort + count - 1 <= LAST_PORT) {
+            final int first = nextPort;
+            int taken = -1;
+            for (int p = first; p < first + count && taken < 0; p++) {
+                taken = listens(p) ? p : -1;
+            }
+            nextPort = taken < 0 ? first + count : taken + 1;
+            if (taken < 0) {
+                return first;
+            }
+        }
+        throw new IllegalStateException("no " + count + " free ports in a row are left up to " + LAST_PORT);
+    }
+
+    /** True when the port cannot be bound. */
+    private static boolean listens(final int port) {
+        try (ServerSocket socket = new ServerSocket(port)) {
+            return false;
+        } catch (final IOException e) {
+            return true;
         }
     }
 

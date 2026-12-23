@@ -970,8 +970,8 @@ public class AgentHostedEventTest {
     }
 
     private void host(final int seats, final int ai, final HostEvent event, final int tables) throws Exception {
-        // A table takes the next port, and the ports that follow a free one fill up with the test's own connections.
-        hostPort = tables > 0 ? 36_900 : RiggedMatch.freePort();
+        // The host opens its tables on the ports from ten after its own.
+        hostPort = RiggedMatch.freePorts(tables > 0 ? 10 + tables : 1);
         host = new MatchHost(hostPort, seats, false, 1, ai, List.of(), event);
         host.startDelayMillis = RiggedMatch.START_DELAY_MILLIS;
         host.tables = tables;

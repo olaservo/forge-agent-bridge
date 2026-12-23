@@ -723,7 +723,8 @@ public class AgentDraftTableTest {
     }
 
     private void host(final TableDraft.Format format, final int grace) throws Exception {
-        final int port = RiggedMatch.freePort();
+        // The draft's page is served on the port after the host's.
+        final int port = RiggedMatch.freePorts(2);
         host = new MatchHost(port, 2, false, 1, 0, List.of(), new HostEvent(EventFormat.BOOSTER_DRAFT, "cube", List.of(CUBE), null, 2, 0, grace, null, format, null));
         host.startDelayMillis = RiggedMatch.START_DELAY_MILLIS;
         lobby = host.open();

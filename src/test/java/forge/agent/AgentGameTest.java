@@ -39,7 +39,6 @@ import forge.interfaces.IUpdateable;
  */
 public class AgentGameTest {
 
-    private static final int HOST_PORT = 26798;
     private static final String DECK = String.join("\n",
             "[metadata]",
             "Name=Agent Kicker Test",
@@ -77,9 +76,10 @@ public class AgentGameTest {
 
     @Test(timeOut = 600_000)
     public void agentPlaysAMatchAgainstTheHostAi() throws Exception {
+        final int hostPort = RiggedMatch.freePort();
         server = FServerManager.getInstance();
         lobby = new ServerGameLobby();
-        server.startServer(HOST_PORT);
+        server.startServer(hostPort);
         server.setLobby(lobby);
         lobby.setListener(new IUpdateable() {
             @Override
@@ -102,7 +102,7 @@ public class AgentGameTest {
         bridge.start(0);
         http = new BridgeHttp(bridge.port());
 
-        http.post("/connect", BridgeHttp.body("host", "127.0.0.1", "port", HOST_PORT, "name", "AgentBot"));
+        http.post("/connect", BridgeHttp.body("host", "127.0.0.1", "port", hostPort, "name", "AgentBot"));
         waitFor("agent takes lobby slot 1", 20_000, () -> http.get("/status").getAsJsonObject("lobby").get("mySlot").getAsInt() == 1);
 
         final JsonObject deck = http.post("/lobby/deck", BridgeHttp.body("dck", DECK));

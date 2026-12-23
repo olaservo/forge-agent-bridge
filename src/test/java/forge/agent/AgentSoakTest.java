@@ -60,7 +60,6 @@ import forge.player.PlayerControllerHuman;
  */
 public class AgentSoakTest {
 
-    private static final int HOST_PORT = 26796;
     /** A game still going after this long is conceded, wherever it is. Lower it to test conceding mid-game. */
     private static final long GAME_MILLIS = Long.getLong("agent.soak.gameSeconds", 360) * 1000;
     private static final long CONCEDE_MILLIS = 30_000;
@@ -139,9 +138,10 @@ public class AgentSoakTest {
             e.printStackTrace();
         });
         try {
+            final int hostPort = RiggedMatch.freePort();
             server = FServerManager.getInstance();
             lobby = new ServerGameLobby();
-            server.startServer(HOST_PORT);
+            server.startServer(hostPort);
             server.setLobby(lobby);
             lobby.setListener(new IUpdateable() {
                 @Override
@@ -159,7 +159,7 @@ public class AgentSoakTest {
             bridge = new AgentBridge();
             bridge.start(0);
             http = new BridgeHttp(bridge.port());
-            http.post("/connect", BridgeHttp.body("host", "127.0.0.1", "port", HOST_PORT, "name", "AgentBot"));
+            http.post("/connect", BridgeHttp.body("host", "127.0.0.1", "port", hostPort, "name", "AgentBot"));
             AgentGameTest.waitFor("agent takes lobby slot 1", 20_000, () -> http.get("/status").getAsJsonObject("lobby").get("mySlot").getAsInt() == 1);
 
             for (int i = 0; i < games; i++) {

@@ -49,7 +49,6 @@ import forge.model.FModel;
  */
 public class AgentDraftTest {
 
-    private static final int HOST_PORT = 26799;
     /** Long enough that no pick in the test runs out. */
     private static final int PICK_TIMER_SECONDS = 120;
     private FServerManager server;
@@ -82,9 +81,10 @@ public class AgentDraftTest {
 
     @Test(timeOut = 180_000)
     public void agentDraftsTheSecondSeat() throws Exception {
+        final int hostPort = RiggedMatch.freePort();
         server = FServerManager.getInstance();
         lobby = new ServerGameLobby();
-        server.startServer(HOST_PORT);
+        server.startServer(hostPort);
         server.setLobby(lobby);
         lobby.setListener(new IUpdateable() {
             @Override
@@ -126,7 +126,7 @@ public class AgentDraftTest {
 
         final JsonObject before = http.get("/status");
         assertFalse(before.getAsJsonObject("connection").get("connected").getAsBoolean());
-        http.post("/connect", BridgeHttp.body("host", "127.0.0.1", "port", HOST_PORT, "name", "AgentBot"));
+        http.post("/connect", BridgeHttp.body("host", "127.0.0.1", "port", hostPort, "name", "AgentBot"));
         waitFor("agent takes a lobby slot", 20_000, () -> http.get("/status").getAsJsonObject("lobby").get("mySlot").getAsInt() >= 0);
         assertEquals(lobby.getNumberOfSlots(), 2);
 
