@@ -845,7 +845,7 @@ public final class MatchHost {
             next = freePort(next);
             openMatchTable(i, next, e.getEventId());
         }
-        final Map<Integer, Deck> aiDecks = new HashMap<>();
+        final Map<Integer, Deck> aiDecks;
         if (event.table != null) {
             while (!stopped && !seatTable(e)) {
                 say("A player left as the draft was starting. It starts when every seat is taken and ready again.");
@@ -858,107 +858,11 @@ public final class MatchHost {
             if (stopped) {
                 return;
             }
-        } else if (event.isDraft()) {
-            final BoosterDraft draft = e.getDraft();
-            server.setDraftHandler(new IDraftEventHandler() {
-                @Override
-                public void draftPackArrived(final int seatIndex, final List<PaperCard> pack, final int packNumber, final int pickNumber, final int timerDurationSeconds) {
-                }
-
-                @Override
-                public void draftSeatPicked(final int seatIndex, final int[] seatQueueDepths) {
-                    // Forge tells every seat of the last pick and then sends the pools, in one go. No seat has a
-                    // pack left after the last pick of a round, and the next round's packs go out with that news,
-                    // so with the draft finished it is the last pick of the draft.
-                    final BoosterDraftHost draftHost = lobby.getDraftHost();
-                    if (draftHost != null && draftHost.isFinished() && Arrays.stream(seatQueueDepths).allMatch(depth -> depth == 0)) {
-                        lastPickSent = true;
-                    }
-                }
-
-                @Override
-                public void draftAutoPicked(final int seatIndex, final PaperCard card, final int packNumber, final int pickInPack) {
-                }
-
-                @Override
-                public void receiveEventPool(final String eventId, final Deck pool) {
-                    poolWentToNobody(pool);
-                }
-            });
-            opened.clear();
-            if (lobby.startDraftEvent() == null) {
-                throw new IllegalStateException("Forge did not start the draft. " + script.problem());
-            }
-            eventStarted = true;
-            // So that each seat's client reads that the draft is on, also a seat with no pack yet.
-            sendLobby();
-            final StringBuilder seating = new StringBuilder();
-            for (final EventParticipant p : e.getParticipants()) {
-                seating.append(' ').append(p.getSeatIndex()).append('=').append(p.getName());
-            }
-            log("draft started, seats:" + seating);
-            while (!stopped && !lobby.getDraftHost().isFinished()) {
-                // A player who comes back in a new client is told what the event is again.
-                tellJoiners();
-                // A player who leaves while Forge starts the draft, before it is in the phase DRAFTING, has
-                // the slot opened and the draft is not told (FServerManager.channelInactive). The draft would
-                // wait for that seat's pick, also when another player has taken the slot since, who was not
-                // sent the pack. Telling it again of a seat it knows is gone does nothing.
-                for (final EventParticipant p : e.getParticipants()) {
-                    if (p.isHuman() && opened.contains(p.getLobbySlotIndex())) {
-                        lobby.getDraftHost().onSeatDisconnected(p.getSeatIndex());
-                    }
-                }
-                Thread.sleep(POLL_MILLIS);
-            }
-            if (stopped) {
-                return;
-            }
-            // The draft reads finished before Forge has built the pools (BoosterDraftHost.addFinishDraft). It
-            // builds them holding the draft host's lock and sends them after it lets go, each to whoever is in
-            // the slot by then. The lobby changes below wait for the lock and then for that call to return.
-            synchronized (lobby.getDraftHost()) {
-                log("draft finished");
-            }
-            while (!stopped && threadInside(BoosterDraftHost.class)) {
-                Thread.sleep(POLL_MILLIS);
-            }
-            if (stopped) {
-                return;
-            }
-            if (!lastPickSent) {
-                // Forge reads finished before it has run the cards that act after a draft and built the pools.
-                // If that fails, nothing the last pick queued is sent.
-                throw new IllegalStateException("Forge finished the draft and did not send the pools. Its log has the error.");
-            }
-            // Forge 2.0.16 leaves a finished draft in the phase DRAFTING, and while it reads that a player who
-            // leaves keeps the slot for a reconnect that the draft no longer waits for (FServerManager.channelInactive).
-            // In the phase a sealed event ends in, a player who leaves frees the slot.
-            e.setPhase(EventPhase.POOL_DISTRIBUTION);
-            deliverMissedPools();
-            freeAbsentPlayers();
-            Thread.sleep(POLL_MILLIS);
-            deliverMissedPools();
-            freeAbsentPlayers();
-            unreadyPlayers();
-            final CardEdition lands = IBoosterDraft.LAND_SET_CODE[0];
-            final List<LimitedPlayer> players = draft.getAllPlayers();
-            for (final EventParticipant p : e.getParticipants()) {
-                if (p.isAI() && p.getLobbySlotIndex() >= 0 && players.get(p.getSeatIndex()) instanceof LimitedPlayerAI drafter) {
-                    aiDecks.put(p.getLobbySlotIndex(), drafter.buildDeck(lands == null ? null : lands.getCode()));
-                }
-            }
+            aiDecks = Map.of();
         } else {
-            lobby.startSealedEvent();
-            eventStarted = true;
-            unreadyPlayers();
-            // Forge sends a sealed pool to each player and none to an AI slot, so an AI slot's pool is opened here.
-            final SealedCardPoolGenerator generator = e.getSealedGenerator();
-            for (final EventParticipant p : e.getParticipants()) {
-                if (p.isAI() && p.getLobbySlotIndex() >= 0) {
-                    final CardPool pool = generator.getCardPool(false);
-                    aiDecks.put(p.getLobbySlotIndex(), new SealedDeckBuilder(pool.toFlatList()).buildDeck(generator.getLandSetCode()));
-                }
+            aiDecks = event.isDraft() ? runDraft(e) : runSealed(e);
+            if (aiDecks == null) {
+                return;
             }
         }
         log(what + " finished, pools sent");
@@ -980,6 +884,128 @@ public final class MatchHost {
                 : "Ready up to play here. A match is for two players and starts when every player still in this lobby is ready, "
                 + "so leave the lobby to play somewhere else."));
         openTables.forEach(this::sayTable);
+    }
+
+    /**
+     * Runs a booster draft from Forge's start of it until each seat has its pool. Returns the deck each AI seat built
+     * from its picks, by slot, or null when the host was stopped first.
+     */
+    private Map<Integer, Deck> runDraft(final NetworkEvent e) throws InterruptedException {
+        final BoosterDraft draft = e.getDraft();
+        server.setDraftHandler(new IDraftEventHandler() {
+            @Override
+            public void draftPackArrived(final int seatIndex, final List<PaperCard> pack, final int packNumber, final int pickNumber, final int timerDurationSeconds) {
+            }
+
+            @Override
+            public void draftSeatPicked(final int seatIndex, final int[] seatQueueDepths) {
+                // Forge tells every seat of the last pick and then sends the pools, in one go. No seat has a
+                // pack left after the last pick of a round, and the next round's packs go out with that news,
+                // so with the draft finished it is the last pick of the draft.
+                final BoosterDraftHost draftHost = lobby.getDraftHost();
+                if (draftHost != null && draftHost.isFinished() && Arrays.stream(seatQueueDepths).allMatch(depth -> depth == 0)) {
+                    lastPickSent = true;
+                }
+            }
+
+            @Override
+            public void draftAutoPicked(final int seatIndex, final PaperCard card, final int packNumber, final int pickInPack) {
+            }
+
+            @Override
+            public void receiveEventPool(final String eventId, final Deck pool) {
+                poolWentToNobody(pool);
+            }
+        });
+        opened.clear();
+        if (lobby.startDraftEvent() == null) {
+            throw new IllegalStateException("Forge did not start the draft. " + script.problem());
+        }
+        eventStarted = true;
+        // So that each seat's client reads that the draft is on, also a seat with no pack yet.
+        sendLobby();
+        final StringBuilder seating = new StringBuilder();
+        for (final EventParticipant p : e.getParticipants()) {
+            seating.append(' ').append(p.getSeatIndex()).append('=').append(p.getName());
+        }
+        log("draft started, seats:" + seating);
+        while (!stopped && !lobby.getDraftHost().isFinished()) {
+            // A player who comes back in a new client is told what the event is again.
+            tellJoiners();
+            // A player who leaves while Forge starts the draft, before it is in the phase DRAFTING, has
+            // the slot opened and the draft is not told (FServerManager.channelInactive). The draft would
+            // wait for that seat's pick, also when another player has taken the slot since, who was not
+            // sent the pack. Telling it again of a seat it knows is gone does nothing.
+            for (final EventParticipant p : e.getParticipants()) {
+                if (p.isHuman() && opened.contains(p.getLobbySlotIndex())) {
+                    lobby.getDraftHost().onSeatDisconnected(p.getSeatIndex());
+                }
+            }
+            Thread.sleep(POLL_MILLIS);
+        }
+        if (stopped) {
+            return null;
+        }
+        // The draft reads finished before Forge has built the pools (BoosterDraftHost.addFinishDraft). It
+        // builds them holding the draft host's lock and sends them after it lets go, each to whoever is in
+        // the slot by then. The lobby changes below wait for the lock and then for that call to return.
+        synchronized (lobby.getDraftHost()) {
+            log("draft finished");
+        }
+        while (!stopped && threadInside(BoosterDraftHost.class)) {
+            Thread.sleep(POLL_MILLIS);
+        }
+        if (stopped) {
+            return null;
+        }
+        if (!lastPickSent) {
+            // Forge reads finished before it has run the cards that act after a draft and built the pools.
+            // If that fails, nothing the last pick queued is sent.
+            throw new IllegalStateException("Forge finished the draft and did not send the pools. Its log has the error.");
+        }
+        poolsAreOut(e);
+        final Map<Integer, Deck> aiDecks = new HashMap<>();
+        final CardEdition lands = IBoosterDraft.LAND_SET_CODE[0];
+        final List<LimitedPlayer> players = draft.getAllPlayers();
+        for (final EventParticipant p : e.getParticipants()) {
+            if (p.isAI() && p.getLobbySlotIndex() >= 0 && players.get(p.getSeatIndex()) instanceof LimitedPlayerAI drafter) {
+                aiDecks.put(p.getLobbySlotIndex(), drafter.buildDeck(lands == null ? null : lands.getCode()));
+            }
+        }
+        return aiDecks;
+    }
+
+    /** Opens the sealed pools. Returns the deck each AI seat built from its pool, by slot. */
+    private Map<Integer, Deck> runSealed(final NetworkEvent e) {
+        lobby.startSealedEvent();
+        eventStarted = true;
+        unreadyPlayers();
+        final Map<Integer, Deck> aiDecks = new HashMap<>();
+        // Forge sends a sealed pool to each player and none to an AI slot, so an AI slot's pool is opened here.
+        final SealedCardPoolGenerator generator = e.getSealedGenerator();
+        for (final EventParticipant p : e.getParticipants()) {
+            if (p.isAI() && p.getLobbySlotIndex() >= 0) {
+                final CardPool pool = generator.getCardPool(false);
+                aiDecks.put(p.getLobbySlotIndex(), new SealedDeckBuilder(pool.toFlatList()).buildDeck(generator.getLandSetCode()));
+            }
+        }
+        return aiDecks;
+    }
+
+    /**
+     * Moves the event on once each connected seat has been sent its pool, and unreadies the players. Forge 2.0.16
+     * leaves a finished draft in the phase DRAFTING, and while it reads that a player who leaves keeps the slot for a
+     * reconnect that the draft no longer waits for (FServerManager.channelInactive). In the phase a sealed event ends
+     * in, a player who leaves frees the slot.
+     */
+    private void poolsAreOut(final NetworkEvent e) throws InterruptedException {
+        e.setPhase(EventPhase.POOL_DISTRIBUTION);
+        deliverMissedPools();
+        freeAbsentPlayers();
+        Thread.sleep(POLL_MILLIS);
+        deliverMissedPools();
+        freeAbsentPlayers();
+        unreadyPlayers();
     }
 
     /**
@@ -1137,13 +1163,7 @@ public final class MatchHost {
             }
         }
         // As after a draft in Forge: from here a player who leaves frees the slot.
-        e.setPhase(EventPhase.POOL_DISTRIBUTION);
-        deliverMissedPools();
-        freeAbsentPlayers();
-        Thread.sleep(POLL_MILLIS);
-        deliverMissedPools();
-        freeAbsentPlayers();
-        unreadyPlayers();
+        poolsAreOut(e);
     }
 
     /** Whether a slot is a player's and no client is in it. */
