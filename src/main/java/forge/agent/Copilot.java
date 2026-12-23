@@ -271,11 +271,14 @@ final class Copilot {
                 }
                 // A seat that left and comes back is told again.
                 told.retainAll(present);
+            } catch (final RuntimeException e) {
+                System.err.println("[copilot] " + e);
+            }
+            // Also after a failure, which can come at every look.
+            try {
                 Thread.sleep(POLL_MILLIS);
             } catch (final InterruptedException e) {
                 return;
-            } catch (final RuntimeException e) {
-                System.err.println("[copilot] " + e);
             }
         }
     }

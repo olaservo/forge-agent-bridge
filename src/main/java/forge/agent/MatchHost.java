@@ -3,6 +3,7 @@ package forge.agent;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.lang.management.ManagementFactory;
+import java.lang.reflect.InvocationTargetException;
 import java.net.ServerSocket;
 import java.net.SocketAddress;
 import java.nio.file.Path;
@@ -339,6 +340,9 @@ public final class MatchHost {
             } catch (final NoSuchMethodException e) {
                 ServerGameLobby.class.getMethod("setLimitedMode", boolean.class).invoke(lobby, limited);
             }
+        } catch (final InvocationTargetException e) {
+            // The method is there and threw.
+            throw new IllegalStateException("Forge could not set its lobby to " + (limited ? "Limited" : "Constructed") + ": " + e.getCause(), e.getCause());
         } catch (final ReflectiveOperationException e) {
             throw new IllegalStateException("this Forge build has no setLimitedType or setLimitedMode on its lobby", e);
         }
@@ -739,7 +743,7 @@ public final class MatchHost {
             server.handleCommand(command);
         } catch (final RuntimeException e) {
             // Forge finds the record and then takes it, and a login in between leaves it nothing to take.
-            log("a player logged in again as the host asked Forge to drop a slot");
+            log("a player logged in again as the host asked Forge to drop a slot: " + e);
         } finally {
             server.setLobbyListener(null);
         }
