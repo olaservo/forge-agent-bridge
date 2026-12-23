@@ -655,7 +655,8 @@ final class Snapshots {
     }
 
     static <T> List<T> tail(final List<T> list, final int n) {
-        final int size = list.size();
-        return new ArrayList<>(list.subList(Math.max(0, size - n), size));
+        // Copied whole first: the game adds to its log while a request reads it, and a subList of it then throws.
+        final List<T> all = new ArrayList<>(list);
+        return new ArrayList<>(all.subList(Math.max(0, all.size() - n), all.size()));
     }
 }

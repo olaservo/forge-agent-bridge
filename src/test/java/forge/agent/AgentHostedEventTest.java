@@ -896,7 +896,12 @@ public class AgentHostedEventTest {
                 new String[] {"--draft", "--set", "M11", "--choose", "M10/M11/M11"},
                 new String[] {"--sealed", "--set", "M11", "--pod", "4"},
                 new String[] {"--draft", "--pool", "prerelease"},
-                new String[] {"--draft", "--pool", "lots"})) {
+                new String[] {"--draft", "--pool", "lots"},
+                new String[] {"--draft", "--set", "M11", "--pod"},
+                new String[] {"--draft", "--set", "M11", "--timer"},
+                new String[] {"--draft", "--set", "M11", "--grace"},
+                new String[] {"--draft", "--pool", "block", "--choose"},
+                new String[] {"--seats", "2", "--pod"})) {
             try {
                 HostEvent.fromArgs(bad);
                 throw new AssertionError("refused: " + String.join(" ", bad));
