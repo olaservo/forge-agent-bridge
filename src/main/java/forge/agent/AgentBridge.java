@@ -47,6 +47,8 @@ public final class AgentBridge {
     private final AgentSession session = new AgentSession();
     private final Gson gson = new GsonBuilder().serializeNulls().disableHtmlEscaping().create();
     private HttpServer server;
+    /** The thread that takes a seat when a lobby appears, or null. */
+    private volatile Thread autoJoin;
 
     /** off, opponent-turns or always. */
     void setAutoPass(final String mode) {
@@ -62,6 +64,7 @@ public final class AgentBridge {
     void autoJoin(final JsonObject seat, final long intervalMillis) {
         final Thread t = new Thread(new AutoJoin(this, session, seat, intervalMillis), "Agent-AutoJoin");
         t.setDaemon(true);
+        autoJoin = t;
         t.start();
     }
 
@@ -79,6 +82,11 @@ public final class AgentBridge {
     public void stop() {
         if (server != null) {
             server.stop(0);
+        }
+        // Before the seat is given up, so that auto-join does not take one again.
+        final Thread joining = autoJoin;
+        if (joining != null) {
+            joining.interrupt();
         }
         session.disconnect();
     }

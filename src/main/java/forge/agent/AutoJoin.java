@@ -39,6 +39,9 @@ final class AutoJoin implements Runnable {
                     armed = false;
                 } else if (!hostListening()) {
                     armed = true;
+                } else if (Thread.currentThread().isInterrupted()) {
+                    // The bridge stopped during the look at the port, which an interrupt does not end.
+                    return;
                 } else if (armed) {
                     armed = false;
                     bridge.sit(seat);

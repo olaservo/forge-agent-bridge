@@ -147,6 +147,21 @@ public class AgentAutoJoinTest {
         AgentGameTest.waitFor("the seat is taken at the next lobby", 20_000, this::seatedAndReady);
     }
 
+    @Test(timeOut = 120_000)
+    public void aStoppedBridgeTakesNoSeat() throws Exception {
+        final int hostPort = freePort();
+        bridge = new AgentBridge();
+        bridge.start(0);
+        bridge.autoJoin(BridgeHttp.body("host", "127.0.0.1", "port", hostPort, "name", "AutoBot", "dck", DECK), INTERVAL_MILLIS);
+        Thread.sleep(3 * INTERVAL_MILLIS);
+        bridge.stop();
+
+        host(hostPort);
+        Thread.sleep(10 * INTERVAL_MILLIS);
+        assertEquals(lobby.getSlot(1).getType(), LobbySlotType.OPEN, "auto-join ended with its bridge");
+        assertTrue(Thread.getAllStackTraces().keySet().stream().noneMatch(t -> "Agent-AutoJoin".equals(t.getName())), "no auto-join thread is left");
+    }
+
     private void host(final int port) {
         server = FServerManager.getInstance();
         lobby = new ServerGameLobby();
