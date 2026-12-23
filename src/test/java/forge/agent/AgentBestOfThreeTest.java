@@ -64,18 +64,23 @@ public class AgentBestOfThreeTest {
 
     @AfterClass(alwaysRun = true)
     public void tearDown() throws Exception {
-        if (first != null) {
-            first.saveFixtures("bo3");
+        try {
+            if (first != null) {
+                first.saveFixtures("bo3");
+            }
+        } finally {
+            for (final AgentBridge b : bridges) {
+                b.stop();
+            }
+            if (host != null) {
+                host.close();
+                if (loop != null) {
+                    loop.join(5_000);
+                }
+            }
+            // The model is shared by every test in this JVM.
+            FModel.getPreferences().setPref(FPref.UI_MATCHES_PER_GAME, gamesPerMatchBefore);
         }
-        for (final AgentBridge b : bridges) {
-            b.stop();
-        }
-        if (host != null) {
-            host.close();
-            loop.join(5_000);
-        }
-        // The model is shared by every test in this JVM.
-        FModel.getPreferences().setPref(FPref.UI_MATCHES_PER_GAME, gamesPerMatchBefore);
     }
 
     @Test(timeOut = 300_000)

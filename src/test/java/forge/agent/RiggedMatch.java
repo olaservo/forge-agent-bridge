@@ -366,11 +366,14 @@ final class RiggedMatch {
     }
 
     void close(final String fixturePrefix) throws Exception {
-        if (http != null) {
-            http.saveFixtures(fixturePrefix);
+        try {
+            if (http != null) {
+                http.saveFixtures(fixturePrefix);
+            }
+        } finally {
+            bridge.stop();
+            server.stopServer();
         }
-        bridge.stop();
-        server.stopServer();
     }
 
     // ---- the host's own game ----

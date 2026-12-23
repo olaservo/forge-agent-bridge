@@ -61,14 +61,17 @@ public class AgentGameTest {
 
     @AfterClass(alwaysRun = true)
     public void tearDown() throws Exception {
-        if (http != null) {
-            http.saveFixtures("game");
-        }
-        if (bridge != null) {
-            bridge.stop();
-        }
-        if (server != null) {
-            server.stopServer();
+        try {
+            if (http != null) {
+                http.saveFixtures("game");
+            }
+        } finally {
+            if (bridge != null) {
+                bridge.stop();
+            }
+            if (server != null) {
+                server.stopServer();
+            }
         }
     }
 

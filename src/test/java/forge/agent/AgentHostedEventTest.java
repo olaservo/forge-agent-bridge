@@ -88,7 +88,9 @@ public class AgentHostedEventTest {
         bridges.clear();
         if (host != null) {
             host.close();
-            loop.join(5_000);
+            if (loop != null) {
+                loop.join(5_000);
+            }
         }
         assertNull(((AgentGuiBase) GuiBase.getInterface()).script, "a closed host leaves Forge's dialogs as they were");
     }

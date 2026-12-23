@@ -92,7 +92,9 @@ public class CopilotHostTest {
         bridges.clear();
         if (host != null) {
             host.close();
-            loop.join(5_000);
+            if (loop != null) {
+                loop.join(5_000);
+            }
         }
     }
 

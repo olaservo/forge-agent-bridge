@@ -65,16 +65,19 @@ public class AgentDraftTest {
 
     @AfterClass(alwaysRun = true)
     public void tearDown() throws Exception {
-        if (http != null) {
-            http.saveFixtures("draft");
+        try {
+            if (http != null) {
+                http.saveFixtures("draft");
+            }
+        } finally {
+            if (bridge != null) {
+                bridge.stop();
+            }
+            if (server != null) {
+                server.stopServer();
+            }
+            hostPicker.shutdownNow();
         }
-        if (bridge != null) {
-            bridge.stop();
-        }
-        if (server != null) {
-            server.stopServer();
-        }
-        hostPicker.shutdownNow();
     }
 
     @Test(timeOut = 180_000)

@@ -75,7 +75,9 @@ public class AgentHostAiSeatTest {
         bridges.clear();
         if (host != null) {
             host.close();
-            loop.join(5_000);
+            if (loop != null) {
+                loop.join(5_000);
+            }
             host = null;
         }
         // The model is shared by every test in this JVM.
