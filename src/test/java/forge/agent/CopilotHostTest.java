@@ -5,6 +5,8 @@ import static org.testng.Assert.assertFalse;
 import static org.testng.Assert.assertNull;
 import static org.testng.Assert.assertTrue;
 
+import java.net.InetAddress;
+import java.net.ServerSocket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -22,6 +24,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.TimeUnit;
 
 import org.testng.annotations.AfterMethod;
 import org.testng.annotations.BeforeClass;
@@ -78,6 +81,8 @@ public class CopilotHostTest {
     private Thread loop;
     private int hostPort;
     private final List<AgentBridge> bridges = new ArrayList<>();
+    /** A host started as a process of its own, or null. */
+    private Process hostProcess;
 
     @BeforeClass
     public void initializeModel() {
@@ -90,6 +95,9 @@ public class CopilotHostTest {
             b.stop();
         }
         bridges.clear();
+        if (hostProcess != null) {
+            hostProcess.destroyForcibly();
+        }
         if (host != null) {
             host.close();
             loop.join(5_000);
@@ -599,5 +607,23 @@ public class CopilotHostTest {
         seat.http.post("/sit", BridgeHttp.body("port", hostPort, "name", WATCHED, "dck", WATCHED_DECK));
         Thread.sleep(2_500);
         assertFalse(chat(seat.http).contains("copilot"), "no chat line about a copilot: " + chat(seat.http));
+    }
+
+    /** The host as a program starts it, in a process of its own: its lobby is open when the copilot's port turns out to be taken. */
+    @Test(timeOut = 300_000)
+    public void aCopilotWhosePortIsTakenEndsTheHost() throws Exception {
+        try (ServerSocket taken = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            final String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
+            hostProcess = new ProcessBuilder(java, "-cp", System.getProperty("java.class.path"), MatchHost.class.getName(),
+                    "--port", String.valueOf(RiggedMatch.freePort()), "--copilot", WATCHED, "--copilot-port", String.valueOf(taken.getLocalPort()))
+                    .redirectErrorStream(true).start();
+            // Read to its end, which comes when the process exits.
+            final String output = new String(hostProcess.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            assertTrue(hostProcess.waitFor(30, TimeUnit.SECONDS), "the host's process ended");
+            assertEquals(hostProcess.exitValue(), 1, output);
+            assertTrue(output.contains("[match-host] could not start the copilot") && output.contains("--copilot-port " + taken.getLocalPort()),
+                    "the host says why it stopped: " + output);
+            assertFalse(output.contains("MATCH_HOST_READY"), "no ready line: " + output);
+        }
     }
 }

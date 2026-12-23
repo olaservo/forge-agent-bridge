@@ -5,6 +5,7 @@ import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.PosixFilePermissions;
@@ -56,7 +57,8 @@ final class Copilot {
     private final byte[] token;
     private final Path session;
     private final Gson gson = new GsonBuilder().serializeNulls().disableHtmlEscaping().create();
-    private final FServerManager server = FServerManager.getInstance();
+    /** Forge's server, from {@link #start}: the options are read before Forge is loaded. */
+    private FServerManager server;
     private ServerGameLobby lobby;
     private HttpServer http;
     private volatile CopilotGui gui;
@@ -87,7 +89,8 @@ final class Copilot {
 
     /**
      * The copilot that {@code --copilot <seat name>}, {@code --copilot-port <n>} and {@code --copilot-session <file>}
-     * ask for, or null without the first.
+     * ask for, or null without the first. A port that is not a port number and a path that cannot be one are an
+     * IllegalArgumentException.
      */
     static Copilot fromArgs(final String[] args) {
         String seat = null;
@@ -97,9 +100,20 @@ final class Copilot {
             if ("--copilot".equals(args[i])) {
                 seat = args[++i];
             } else if ("--copilot-port".equals(args[i])) {
-                port = Integer.parseInt(args[++i]);
+                try {
+                    port = Integer.parseInt(args[++i]);
+                } catch (final NumberFormatException e) {
+                    port = -1;
+                }
+                if (port < 0 || port > 65_535) {
+                    throw new IllegalArgumentException("--copilot-port takes a port number, 0 for any free one, got " + args[i]);
+                }
             } else if ("--copilot-session".equals(args[i])) {
-                session = Path.of(args[++i]).toAbsolutePath();
+                try {
+                    session = Path.of(args[++i]).toAbsolutePath();
+                } catch (final InvalidPathException e) {
+                    throw new IllegalArgumentException("--copilot-session takes a file path: " + e.getMessage());
+                }
             }
         }
         return seat == null ? null : new Copilot(seat, port, System.getenv(TOKEN_ENV), session);
@@ -108,7 +122,12 @@ final class Copilot {
     /** Opens the loopback port and starts watching the lobby for the seat. */
     void start(final ServerGameLobby hostLobby) throws IOException {
         lobby = hostLobby;
-        http = HttpServer.create(new InetSocketAddress("127.0.0.1", requestedPort), 0);
+        server = FServerManager.getInstance();
+        try {
+            http = HttpServer.create(new InetSocketAddress("127.0.0.1", requestedPort), 0);
+        } catch (final IOException e) {
+            throw new IOException("--copilot-port " + requestedPort + ": " + e.getMessage(), e);
+        }
         http.setExecutor(Executors.newCachedThreadPool(r -> {
             final Thread t = new Thread(r, "Copilot-HTTP");
             t.setDaemon(true);
@@ -132,7 +151,8 @@ final class Copilot {
         if (http != null) {
             http.stop(0);
         }
-        if (session != null) {
+        // A copilot whose port did not open wrote no file.
+        if (session != null && http != null) {
             try {
                 // Another host may have written the file since.
                 if (Files.readString(session).equals(sessionText())) {

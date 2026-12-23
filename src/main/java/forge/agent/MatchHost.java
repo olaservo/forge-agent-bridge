@@ -246,8 +246,10 @@ public final class MatchHost {
             System.exit(2);
         }
         HostEvent event = null;
+        Copilot copilot = null;
         try {
             event = HostEvent.fromArgs(args);
+            copilot = Copilot.fromArgs(args);
         } catch (final IllegalArgumentException e) {
             System.err.println("[match-host] " + e.getMessage());
             System.exit(2);
@@ -290,9 +292,17 @@ public final class MatchHost {
             System.exit(1);
             return;
         }
-        host.copilot = Copilot.fromArgs(args);
-        if (host.copilot != null) {
-            host.copilot.start(host.lobby);
+        host.copilot = copilot;
+        if (copilot != null) {
+            try {
+                copilot.start(lobby);
+            } catch (final IOException | RuntimeException e) {
+                // The lobby is open by now, and Forge's threads would keep the process alive.
+                System.err.println("[match-host] could not start the copilot: " + e);
+                host.close();
+                System.exit(1);
+                return;
+            }
         }
         Runtime.getRuntime().addShutdownHook(new Thread(host::close, "MatchHost-Shutdown"));
         for (int i = seats - ai; i < seats; i++) {
