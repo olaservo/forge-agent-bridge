@@ -78,11 +78,7 @@ abstract class TableDraft {
      * What a seat does. {@code cards} names the cards of a move that selects some, one entry per copy, and
      * {@code give} the cards of the seat's own pool a move costs.
      */
-    record Move(String action, List<String> cards, List<String> give) {
-        static Move of(final String action, final String... cards) {
-            return new Move(action, List.of(cards), List.of());
-        }
-    }
+    record Move(String action, List<String> cards, List<String> give) { }
 
     /** A line of the record: what the seat that moved reads, and what the other one may. */
     private record Line(String round, int seat, String own, String seen) { }

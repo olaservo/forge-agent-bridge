@@ -125,7 +125,6 @@ final class AgentGuiGame extends SeatGuiGame {
     private boolean batching;
     volatile boolean gameFinished;
     volatile int incorrectActions;
-    volatile TrackableCollection<PlayerView> myPlayers;
     volatile PendingDecision pending;
     /** Counts games opened, so the session can tell a new game from the one it already set up. */
     volatile int gamesOpened;
@@ -267,11 +266,9 @@ final class AgentGuiGame extends SeatGuiGame {
         }
         final List<Integer> idx = decide(kind, prompt, labels(choices, display), min, Math.min(max, choices.size()), null);
         final List<T> out = new ArrayList<>();
-        if (idx != null) {
-            for (final int i : idx) {
-                if (i >= 0 && i < choices.size()) {
-                    out.add(choices.get(i));
-                }
+        for (final int i : idx) {
+            if (i >= 0 && i < choices.size()) {
+                out.add(choices.get(i));
             }
         }
         return out;
@@ -386,21 +383,21 @@ final class AgentGuiGame extends SeatGuiGame {
     @Override
     public boolean confirm(final CardView c, final String question, final boolean defaultIsYes, final List<String> options) {
         final List<Integer> idx = decide("confirm", question, options, 1, 1, defaultIsYes ? "0" : "1");
-        return idx != null && !idx.isEmpty() && idx.get(0) == 0;
+        return !idx.isEmpty() && idx.get(0) == 0;
     }
 
     @Override
     public boolean showConfirmDialog(final String message, final String title, final String yesButtonText, final String noButtonText,
             final boolean defaultYes) {
         final List<Integer> idx = decide("confirm", title + ": " + message, List.of(yesButtonText, noButtonText), 1, 1, defaultYes ? "0" : "1");
-        return idx != null && !idx.isEmpty() && idx.get(0) == 0;
+        return !idx.isEmpty() && idx.get(0) == 0;
     }
 
     @Override
     public int showOptionDialog(final String message, final String title, final FSkinProp icon, final List<String> options,
             final int defaultOption) {
         final List<Integer> idx = decide("option", title + ": " + message, options, 1, 1, String.valueOf(defaultOption));
-        return idx == null || idx.isEmpty() ? defaultOption : idx.get(0);
+        return idx.isEmpty() ? defaultOption : idx.get(0);
     }
 
     @Override
@@ -662,7 +659,7 @@ final class AgentGuiGame extends SeatGuiGame {
         // "Waiting for ..." comes here too, from awaitNextInput, and is not a prompt of the host's.
         prompted |= !batching;
         displayChanges.incrementAndGet();
-        // Cancels the host's 250 ms timer that would replace this prompt with "Waiting for ...", as the desktop does.
+        // The desktop cancels its 250 ms timer for "Waiting for ..." here. This client starts none, see awaitNextInput.
         cancelAwaitNextInput();
         final String text = message == null ? "" : message;
         final boolean again = shownAgain(text, card);
@@ -762,7 +759,6 @@ final class AgentGuiGame extends SeatGuiGame {
             setGameView(null);
             resetForNewMatch();
             afterGameEnd();
-            myPlayers = null;
             logStart = 0;
             sideboardChange = null;
             gameFinished = false;
@@ -788,7 +784,6 @@ final class AgentGuiGame extends SeatGuiGame {
     @Override
     public void openView(final TrackableCollection<PlayerView> myPlayers) {
         left = false;
-        this.myPlayers = myPlayers;
         gameFinished = false;
         // The host starts each game believing we hold no selection and sends one only when it changes, so what
         // a prompt offered when the last game ended would stay, with card ids the new game does not have.

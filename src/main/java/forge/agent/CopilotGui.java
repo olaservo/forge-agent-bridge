@@ -96,10 +96,6 @@ final class CopilotGui extends HostGuiGame {
         }
     }
 
-    long revision() {
-        return revision.get();
-    }
-
     private static Map<String, Object> buttons(final String ok, final String cancel, final boolean okEnabled, final boolean cancelEnabled) {
         final Map<String, Object> m = new LinkedHashMap<>();
         m.put("ok", ok);

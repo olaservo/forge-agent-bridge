@@ -3,6 +3,7 @@ package forge.agent;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.lang.management.ManagementFactory;
+import java.lang.reflect.InvocationTargetException;
 import java.net.ServerSocket;
 import java.net.SocketAddress;
 import java.nio.file.Path;
@@ -68,9 +69,9 @@ import forge.util.NameGenerator;
  * last slots are played by Forge's AI. With {@code --draft} or {@code --sealed} it first runs that event for
  * the seats, as Forge's desktop host does from its Limited lobby, and the matches are played with the decks
  * built from its pools, two players at a time. {@code --tables N} then opens N more lobbies for two, each a host
- * of its own on the next port, which {@code --event-id} tells whose decks it takes. Run it like {@link AgentMain}, from the folder that holds Forge's {@code res}:
+ * of its own on the first free port from this host's plus 10, which {@code --event-id} tells whose decks it takes. Run it like {@link AgentMain}, from the folder that holds Forge's {@code res}:
  * {@code java -cp <this jar><path separator><forge jar> forge.agent.MatchHost [--port N] [--seats N] [--games N] [--ai N] [--ai-deck <file or name>]... [--limited]
- * [--draft | --sealed] [--set CODE | --cube NAME | --pool TYPE] [--choose TEXT]... [--variant NAME] [--pod N] [--timer SECONDS] [--grace SECONDS]
+ * [--draft | --sealed] [--set CODE | --cube NAME | --pool TYPE] [--choose TEXT]... [--variant NAME] [--rules TEXT] [--pod N] [--timer SECONDS] [--grace SECONDS]
  * [--tables N] [--event-id ID] [--copilot <seat name>] [--copilot-port N] [--copilot-session FILE] [--exit-with-parent]}.
  */
 public final class MatchHost {
@@ -246,8 +247,10 @@ public final class MatchHost {
             System.exit(2);
         }
         HostEvent event = null;
+        Copilot copilot = null;
         try {
             event = HostEvent.fromArgs(args);
+            copilot = Copilot.fromArgs(args);
         } catch (final IllegalArgumentException e) {
             System.err.println("[match-host] " + e.getMessage());
             System.exit(2);
@@ -290,11 +293,19 @@ public final class MatchHost {
             System.exit(1);
             return;
         }
-        host.copilot = Copilot.fromArgs(args);
-        if (host.copilot != null) {
-            host.copilot.start(host.lobby);
+        host.copilot = copilot;
+        if (copilot != null) {
+            try {
+                copilot.start(lobby);
+            } catch (final IOException | RuntimeException e) {
+                // The lobby is open by now, and Forge's threads would keep the process alive.
+                System.err.println("[match-host] could not start the copilot: " + e);
+                host.close();
+                System.exit(1);
+                return;
+            }
         }
-        Runtime.getRuntime().addShutdownHook(new Thread(host::close, "MatchHost-Shutdown"));
+        Runtime.getRuntime().addShutdownHook(new Thread(host::closeOwn, "MatchHost-Shutdown"));
         for (int i = seats - ai; i < seats; i++) {
             System.out.println("MATCH_HOST_AI slot=" + i + " name=" + lobby.getSlot(i).getName() + " deck=" + (event == null ? lobby.getSlot(i).getDeckName() : ""));
         }
@@ -329,6 +340,9 @@ public final class MatchHost {
             } catch (final NoSuchMethodException e) {
                 ServerGameLobby.class.getMethod("setLimitedMode", boolean.class).invoke(lobby, limited);
             }
+        } catch (final InvocationTargetException e) {
+            // The method is there and threw.
+            throw new IllegalStateException("Forge could not set its lobby to " + (limited ? "Limited" : "Constructed") + ": " + e.getCause(), e.getCause());
         } catch (final ReflectiveOperationException e) {
             throw new IllegalStateException("this Forge build has no setLimitedType or setLimitedMode on its lobby", e);
         }
@@ -740,7 +754,7 @@ public final class MatchHost {
             server.handleCommand(command);
         } catch (final RuntimeException e) {
             // Forge finds the record and then takes it, and a login in between leaves it nothing to take.
-            log("a player logged in again as the host asked Forge to drop a slot");
+            log("a player logged in again as the host asked Forge to drop a slot: " + e);
         } finally {
             server.setLobbyListener(new NoScreen());
         }
@@ -1040,9 +1054,12 @@ public final class MatchHost {
             } catch (final IOException e) {
                 log("table " + number + ": " + e);
             }
-            openTables.remove(number);
-            if (!stopped) {
+            // The players hear of a table once it is ready and the event is over.
+            final boolean announced = openTables.remove(number) != null && eventOver;
+            if (announced && !stopped) {
                 say("Table " + number + " has closed.");
+            } else if (!stopped) {
+                log("table " + number + " ended before the players were told of it");
             }
         }, "MatchHost-Table-" + number);
         reader.setDaemon(true);
@@ -1180,15 +1197,19 @@ public final class MatchHost {
 
     /** Runs the event if there is one, then starts a match each time the seats are ready, until {@link #close}. */
     void run() throws InterruptedException {
-        if (event != null) {
-            try {
+        try {
+            if (event != null) {
                 runEvent();
-            } catch (final RuntimeException e) {
-                // No lobby is left open that nothing drives.
-                close();
-                throw e;
             }
+            runMatches();
+        } catch (final RuntimeException e) {
+            // No lobby is left open that nothing drives.
+            close();
+            throw e;
         }
+    }
+
+    private void runMatches() throws InterruptedException {
         // After a match, the seats still read as ready until they leave it, so the next match waits for one to unready.
         boolean played = false;
         while (!stopped) {
@@ -1228,21 +1249,52 @@ public final class MatchHost {
     }
 
     void close() {
+        closeOwn();
+        try {
+            stopForge();
+        } catch (final RuntimeException e) {
+            log("Forge's server did not stop: " + e);
+            // stopForge did not get to them.
+            releaseDialogs();
+        }
+    }
+
+    /**
+     * Stops what is the host's own: the draft's page, the copilot, a running draft's clocks and the tables. One that
+     * fails does not keep the others running. This is all the shutdown hook runs: Forge's server has a hook of its
+     * own that stops it, and stopServer called from another hook ends in "Shutdown in progress".
+     */
+    private void closeOwn() {
         stopped = true;
-        if (table != null) {
-            table.stop();
+        closing("the draft's page", () -> {
+            if (table != null) {
+                table.stop();
+            }
+        });
+        closing("the copilot", () -> {
+            if (copilot != null) {
+                copilot.stop();
+            }
+        });
+        closing("the draft's clocks", () -> {
+            // A draft that is still running has pick and grace clocks of its own, which stopServer leaves running.
+            final BoosterDraftHost draftHost = lobby == null ? null : lobby.getDraftHost();
+            if (draftHost != null) {
+                draftHost.shutdown();
+            }
+        });
+        closing("the tables", () -> tableHosts.forEach(Process::destroy));
+    }
+
+    private static void closing(final String what, final Runnable step) {
+        try {
+            step.run();
+        } catch (final RuntimeException e) {
+            log("could not stop " + what + ": " + e);
         }
-        if (copilot != null) {
-            copilot.stop();
-        }
-        // A draft that is still running has pick and grace clocks of its own, which stopServer leaves running.
-        final BoosterDraftHost draftHost = lobby == null ? null : lobby.getDraftHost();
-        if (draftHost != null) {
-            draftHost.shutdown();
-        }
-        for (final Process p : tableHosts) {
-            p.destroy();
-        }
+    }
+
+    private void stopForge() {
         server.setDraftHandler(null);
         server.stopServer();
         // After the server has stopped: its handler for a connection that broke just before still calls the listener.

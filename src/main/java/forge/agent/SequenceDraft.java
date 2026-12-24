@@ -229,10 +229,6 @@ final class SequenceDraft extends BoosterDraft {
         throw new IllegalArgumentException("no cube named '" + name + "' in " + folder + ". " + DialogScript.listed(names, name));
     }
 
-    Variant variant() {
-        return variant;
-    }
-
     @Override
     public String getProductName() {
         return cube + ", " + variant.title;

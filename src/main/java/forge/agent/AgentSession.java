@@ -2,6 +2,7 @@ package forge.agent;
 
 import java.io.File;
 import java.lang.reflect.Method;
+import java.net.ConnectException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -143,12 +144,12 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
     private volatile int yieldSentForGame;
     /** The game for which the host was asked to list actionable cards. */
     private volatile int highlightsSentForGame;
-    /** The game after which the seat last sent the host continue or newMatch, by the count of games opened, and which. */
-    private volatile int decisionGame = -1;
-    private volatile NextGameDecision decision;
     /** When that was, and how long the host is given to take it up before an empty list is believed. */
     private volatile long highlightsSentAt;
     private static final long HIGHLIGHTS_SETTLE_MILLIS = 2000;
+    /** The game after which the seat last sent the host continue or newMatch, by the count of games opened, and which. */
+    private volatile int decisionGame = -1;
+    private volatile NextGameDecision decision;
     /** The count of the last prompt the bridge answered for the seat. */
     private final AtomicInteger answered = new AtomicInteger(-1);
     private static final ExecutorService ANSWERS = Executors.newSingleThreadExecutor(r -> {
@@ -218,10 +219,6 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
     /** The thread that is sending an action to the host, or null. */
     private volatile Thread actingThread;
 
-    long revision() {
-        return revision.get();
-    }
-
     /**
      * The opponent's end step with an empty stack and no card the host lists as playable. Auto-pass is off by
      * then, so that the setting has reached the host before the seat's own main phase, and the host asks. The
@@ -252,19 +249,35 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
             if (p.count() != count || p.waiting() || !p.okEnabled() || gui.answering != count) {
                 return;
             }
-            actingThread = Thread.currentThread();
             try {
-                controller().selectButtonOk();
+                sending(() -> controller().selectButtonOk());
             } catch (final RuntimeException e) {
                 System.err.println("[agent] could not pass the opponent's end step: " + e);
-            } finally {
-                actingThread = null;
             }
         }
     }
 
+    /**
+     * Sends an action to the host as the acting thread. Until it returns, a change on another thread does not send
+     * the seed or switch auto-pass on, and the next change tries again ({@link #sendYieldPrefsLocked}). Called
+     * holding {@code actLock}.
+     */
+    private void sending(final Runnable action) {
+        actingThread = Thread.currentThread();
+        try {
+            action.run();
+        } finally {
+            actingThread = null;
+        }
+    }
+
     private void changed() {
-        sendYieldPrefs(false);
+        try {
+            sendYieldPrefs(false);
+        } catch (final RuntimeException e) {
+            // The change still counts: the revision goes up and the callers that wait are woken.
+            System.err.println("[agent] could not send the seat's settings: " + e);
+        }
         final int ready = gui.answerReady;
         if (ready >= 0 && ready == gui.answering && answered.getAndSet(ready) != ready) {
             ANSWERS.execute(() -> answer(ready));
@@ -325,9 +338,24 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
         c.setDraftHandler(this);
         gui.setClientLobby(lobby);
         followsTable = true;
-        c.connect();
-        client = c;
+        // Before the connection is made: a close that comes as soon as it is up ends the session like any other.
         connected = true;
+        try {
+            c.connect();
+        } catch (final Exception e) {
+            // Netty throws the refusal undeclared. The session is left as a disconnect leaves it.
+            connected = false;
+            leaveTable();
+            try {
+                c.close();
+            } catch (final RuntimeException closing) {
+                // It had no connection to close.
+            }
+            changed();
+            throw new IllegalStateException("could not connect to " + host0 + ":" + port0 + ": "
+                    + (e instanceof ConnectException ? "nothing is listening there" : e));
+        }
+        client = c;
         heartbeat = Executors.newSingleThreadScheduledExecutor(r -> {
             final Thread t = new Thread(r, "Agent-Heartbeat");
             t.setDaemon(true);
@@ -1175,18 +1203,13 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
             final StackItemView topBefore = top();
             final int sizeBefore = stackSize();
             long seen = revision.get();
-            actingThread = Thread.currentThread();
-            try {
-                send(action, id, color, opts);
-            } finally {
-                actingThread = null;
-            }
+            sending(() -> send(action, id, color, opts));
             settle(seen);
             final AgentGuiGame.Prompt pay = gui.prompt;
             // Not with a decision open, such as a choice of abilities the click brought up: the seat answers that first.
             if (opts.autoPay() && !deciding() && !pay.waiting() && pay.okEnabled() && autoLabel().equals(pay.okLabel())) {
                 seen = revision.get();
-                controller().selectButtonOk();
+                sending(() -> controller().selectButtonOk());
                 settle(seen);
             }
             final boolean click = !"ok".equals(action) && !"endTurn".equals(action);
@@ -1199,17 +1222,12 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
                     // so a card the host refused resolves nothing and does not end the turn.
                 } else if (!onlyOwnItemsOnStack()) {
                     // An opponent's item is under the seat's. One pass, and the seat is asked again about theirs.
-                    controller().selectButtonOk();
+                    sending(() -> controller().selectButtonOk());
                 } else if (click && opts.endTurn()) {
                     // The action cast a spell or activated an ability: the rest of the turn passes with it.
-                    actingThread = Thread.currentThread();
-                    try {
-                        send("endTurn", null, null, Act.PLAIN);
-                    } finally {
-                        actingThread = null;
-                    }
+                    sending(() -> send("endTurn", null, null, Act.PLAIN));
                 } else {
-                    controller().sendYieldUpdate(new YieldUpdate.StackYield(gui.getCurrentPlayer(), true, true));
+                    sending(() -> controller().sendYieldUpdate(new YieldUpdate.StackYield(gui.getCurrentPlayer(), true, true)));
                 }
                 settle(seen);
             }
@@ -1514,11 +1532,13 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
         build.put("forge", Versions.forge());
         m.put("build", build);
         final Map<String, Object> conn = new LinkedHashMap<>();
-        conn.put("connected", connected && client != null);
+        // Read once: a disconnect can come between two reads.
+        final FGameClient c = client;
+        conn.put("connected", connected && c != null);
         conn.put("host", host);
         conn.put("port", port);
         conn.put("name", name);
-        conn.put("reconnectState", client == null ? null : client.getReconnectState().name());
+        conn.put("reconnectState", c == null ? null : c.getReconnectState().name());
         conn.put("closeReason", closeReason);
         m.put("connection", conn);
         m.put("lobby", lobbySnapshot());
