@@ -66,24 +66,30 @@ public class AgentSideboardTest {
 
     @AfterClass(alwaysRun = true)
     public void tearDown() throws Exception {
-        if (first != null) {
-            first.saveFixtures("sideboard");
+        try {
+            if (first != null) {
+                first.saveFixtures("sideboard");
+            }
+        } finally {
+            for (final AgentBridge b : bridges) {
+                b.stop();
+            }
+            if (host != null) {
+                host.close();
+                if (loop != null) {
+                    loop.join(5_000);
+                }
+            }
+            // The model is shared by every test in this JVM.
+            FModel.getPreferences().setPref(FPref.UI_MATCHES_PER_GAME, gamesPerMatchBefore);
         }
-        for (final AgentBridge b : bridges) {
-            b.stop();
-        }
-        if (host != null) {
-            host.close();
-            loop.join(5_000);
-        }
-        // The model is shared by every test in this JVM.
-        FModel.getPreferences().setPref(FPref.UI_MATCHES_PER_GAME, gamesPerMatchBefore);
     }
 
     @Test(timeOut = 300_000)
     public void aSeatSideboardsBetweenGames() throws Exception {
         final int hostPort = RiggedMatch.freePort();
         host = new MatchHost(hostPort, 2, true, 3);
+        host.startDelayMillis = RiggedMatch.START_DELAY_MILLIS;
         lobby = host.open();
         loop = new Thread(() -> {
             try {

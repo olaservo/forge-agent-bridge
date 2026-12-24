@@ -20,10 +20,7 @@ import forge.gamemodes.net.NetworkEvent;
 import forge.gamemodes.net.event.ReceiveEventPoolEvent;
 import forge.gamemodes.net.server.FServerManager;
 import forge.gamemodes.net.server.ServerGameLobby;
-import forge.gui.GuiBase;
 import forge.interfaces.IUpdateable;
-import forge.localinstance.properties.ForgeNetPreferences.FNetPref;
-import forge.localinstance.properties.ForgePreferences.FPref;
 import forge.model.CardBlock;
 import forge.model.FModel;
 
@@ -71,13 +68,7 @@ public final class DraftHost {
             }
         }
 
-        GuiBase.setInterface(new AgentGuiBase());
-        FModel.initialize(null, preferences -> {
-            preferences.setPref(FPref.LOAD_CARD_SCRIPTS_LAZILY, false);
-            preferences.setPref(FPref.UI_LANGUAGE, "en-US");
-            return null;
-        });
-        FModel.getNetPreferences().setPref(FNetPref.UPnP, "NEVER");
+        RiggedMatch.initializeModel();
 
         final FServerManager server = FServerManager.getInstance();
         final ServerGameLobby lobby = new ServerGameLobby();

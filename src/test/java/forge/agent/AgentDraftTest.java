@@ -36,12 +36,9 @@ import forge.gamemodes.net.NetworkEventView;
 import forge.gamemodes.net.event.DraftPickEvent;
 import forge.gamemodes.net.server.FServerManager;
 import forge.gamemodes.net.server.ServerGameLobby;
-import forge.gui.GuiBase;
 import forge.gui.interfaces.IDraftEventHandler;
 import forge.interfaces.IUpdateable;
 import forge.item.PaperCard;
-import forge.localinstance.properties.ForgeNetPreferences.FNetPref;
-import forge.localinstance.properties.ForgePreferences.FPref;
 import forge.model.CardBlock;
 import forge.model.FModel;
 
@@ -52,7 +49,6 @@ import forge.model.FModel;
  */
 public class AgentDraftTest {
 
-    private static final int HOST_PORT = 26799;
     /** Long enough that no pick in the test runs out. */
     private static final int PICK_TIMER_SECONDS = 120;
     private FServerManager server;
@@ -63,34 +59,32 @@ public class AgentDraftTest {
 
     @BeforeClass
     public void initializeModel() {
-        GuiBase.setInterface(new AgentGuiBase());
-        FModel.initialize(null, preferences -> {
-            preferences.setPref(FPref.LOAD_CARD_SCRIPTS_LAZILY, false);
-            preferences.setPref(FPref.UI_LANGUAGE, "en-US");
-            return null;
-        });
-        FModel.getNetPreferences().setPref(FNetPref.UPnP, "NEVER");
+        RiggedMatch.initializeModel();
     }
 
     @AfterClass(alwaysRun = true)
     public void tearDown() throws Exception {
-        if (http != null) {
-            http.saveFixtures("draft");
+        try {
+            if (http != null) {
+                http.saveFixtures("draft");
+            }
+        } finally {
+            if (bridge != null) {
+                bridge.stop();
+            }
+            if (server != null) {
+                server.stopServer();
+            }
+            hostPicker.shutdownNow();
         }
-        if (bridge != null) {
-            bridge.stop();
-        }
-        if (server != null) {
-            server.stopServer();
-        }
-        hostPicker.shutdownNow();
     }
 
     @Test(timeOut = 180_000)
     public void agentDraftsTheSecondSeat() throws Exception {
+        final int hostPort = RiggedMatch.freePort();
         server = FServerManager.getInstance();
         lobby = new ServerGameLobby();
-        server.startServer(HOST_PORT);
+        server.startServer(hostPort);
         server.setLobby(lobby);
         lobby.setListener(new IUpdateable() {
             @Override
@@ -132,7 +126,7 @@ public class AgentDraftTest {
 
         final JsonObject before = http.get("/status");
         assertFalse(before.getAsJsonObject("connection").get("connected").getAsBoolean());
-        http.post("/connect", BridgeHttp.body("host", "127.0.0.1", "port", HOST_PORT, "name", "AgentBot"));
+        http.post("/connect", BridgeHttp.body("host", "127.0.0.1", "port", hostPort, "name", "AgentBot"));
         waitFor("agent takes a lobby slot", 20_000, () -> http.get("/status").getAsJsonObject("lobby").get("mySlot").getAsInt() >= 0);
         assertEquals(lobby.getNumberOfSlots(), 2);
 

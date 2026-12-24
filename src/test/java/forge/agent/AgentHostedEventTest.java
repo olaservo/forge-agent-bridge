@@ -88,7 +88,9 @@ public class AgentHostedEventTest {
         bridges.clear();
         if (host != null) {
             host.close();
-            loop.join(5_000);
+            if (loop != null) {
+                loop.join(5_000);
+            }
         }
         assertNull(((AgentGuiBase) GuiBase.getInterface()).script, "a closed host leaves Forge's dialogs as they were");
     }
@@ -112,7 +114,7 @@ public class AgentHostedEventTest {
         assertTrue(chat(seats.get(0)).contains("Forge's AI drafts in 1 seat"), chat(seats.get(0)));
         seats.get(0).post("/lobby/ready", BridgeHttp.body("ready", true));
         seats.get(1).post("/lobby/ready", BridgeHttp.body("ready", true));
-        Thread.sleep(4_000); // longer than the host's start delay
+        Thread.sleep(RiggedMatch.PAST_START_DELAY_MILLIS); // longer than the host's start delay
         assertEquals(lobby.getCurrentEvent().getParticipants().size(), 0, "no draft before the third seat is ready");
         seats.get(2).post("/lobby/ready", BridgeHttp.body("ready", true));
 
@@ -140,14 +142,14 @@ public class AgentHostedEventTest {
             assertFalse(deck.get("ready").getAsBoolean(), "the deck is set and the seat is not ready yet: " + deck);
             seat.post("/lobby/ready", BridgeHttp.body("ready", true));
         }
-        Thread.sleep(4_000);
+        Thread.sleep(RiggedMatch.PAST_START_DELAY_MILLIS);
         assertTrue(lobby.getHostedMatch() == null, "no match while a seat in the lobby is not ready");
 
         buildDeck(seats.get(2));
         AgentGameTest.waitFor("the third seat's deck reaches its slot", 10_000, () -> lobby.getSlot(2).getDeck() != null);
         seats.get(2).post("/lobby/ready", BridgeHttp.body("ready", true));
         AgentGameTest.waitFor("the host says a match is for two", 10_000, () -> chat(seats.get(0)).contains("3 players are ready here, and a match is for two."));
-        Thread.sleep(4_000); // longer than the host's start delay
+        Thread.sleep(RiggedMatch.PAST_START_DELAY_MILLIS); // longer than the host's start delay
         assertNull(lobby.getHostedMatch(), "no game of three after a draft");
         seats.get(2).post("/disconnect", new JsonObject());
         inGame(seats.get(0), seats.get(1));
@@ -231,6 +233,13 @@ public class AgentHostedEventTest {
         assertTrue(MatchHost.tablesProblem(5, null, true).contains("0 to 4"));
         assertTrue(MatchHost.tablesProblem(1, null, false).contains("--draft"));
         assertTrue(MatchHost.tablesProblem(0, "5a04f4f3", true).contains("--event-id"));
+    }
+
+    @Test
+    public void theStartDelayIsSaidInSeconds() {
+        assertEquals(MatchHost.seconds(3000), "3 seconds", "the host's own delay");
+        assertEquals(MatchHost.seconds(1000), "1 second");
+        assertEquals(MatchHost.seconds(RiggedMatch.START_DELAY_MILLIS), "0.3 seconds", "the delay of the host tests");
     }
 
     /**
@@ -706,8 +715,8 @@ public class AgentHostedEventTest {
         final Field channel = RemoteClient.class.getDeclaredField("channel");
         channel.setAccessible(true);
         ((Channel) channel.get(client)).close();
-        AgentGameTest.waitFor("the client is reconnecting", 10_000, () -> "RECONNECTING".equals(reconnectState(seat)));
-        AgentGameTest.waitFor("the client is back", 20_000, () -> "CONNECTED".equals(reconnectState(seat)));
+        AgentGameTest.waitFor("the client is reconnecting", 10_000, () -> "RECONNECTING".equals(reconnectState(seat)), () -> seat.get("/status"));
+        AgentGameTest.waitFor("the client is back", 20_000, () -> "CONNECTED".equals(reconnectState(seat)), () -> seat.get("/status"));
         Thread.sleep(7_000);
         final JsonObject status = seat.get("/status");
         assertEquals(reconnectState(seat), "CONNECTED", status.toString());
@@ -966,9 +975,10 @@ public class AgentHostedEventTest {
     }
 
     private void host(final int seats, final int ai, final HostEvent event, final int tables) throws Exception {
-        // A table takes the next port, and the ports that follow a free one fill up with the test's own connections.
-        hostPort = tables > 0 ? 36_900 : RiggedMatch.freePort();
+        // The host opens its tables on the ports from ten after its own.
+        hostPort = RiggedMatch.freePorts(tables > 0 ? 10 + tables : 1);
         host = new MatchHost(hostPort, seats, false, 1, ai, List.of(), event);
+        host.startDelayMillis = RiggedMatch.START_DELAY_MILLIS;
         host.tables = tables;
         lobby = host.open();
         loop = new Thread(() -> {
@@ -1011,14 +1021,14 @@ public class AgentHostedEventTest {
                 }
             }
             return true;
-        });
+        }, () -> RiggedMatch.describe(lobby));
         Thread.sleep(500);
         for (final BridgeHttp seat : seats) {
             AgentGameTest.waitFor("a seat shows the first prompt of a game", 40_000, () -> {
                 final JsonObject g = seat.get("/game");
                 return g.get("inGame").getAsBoolean() && g.has("gameOver") && !g.get("gameOver").getAsBoolean()
                         && !g.get("prompt").getAsString().isEmpty();
-            });
+            }, () -> seat.get("/game"));
         }
     }
 
@@ -1026,10 +1036,10 @@ public class AgentHostedEventTest {
     private void endMatch(final BridgeHttp first, final BridgeHttp second) throws Exception {
         first.post("/game/act", BridgeHttp.body("action", "concede", "id", null));
         for (final BridgeHttp seat : List.of(first, second)) {
-            AgentGameTest.waitFor("the game ends on the concession", 30_000, () -> seat.get("/game").get("gameOver").getAsBoolean());
+            AgentGameTest.waitFor("the game ends on the concession", 30_000, () -> seat.get("/game").get("gameOver").getAsBoolean(), () -> seat.get("/game"));
         }
         first.post("/game/act", BridgeHttp.body("action", "quit", "id", null));
         second.post("/game/act", BridgeHttp.body("action", "quit", "id", null));
-        AgentGameTest.waitFor("the host ends the match", 30_000, () -> lobby.getHostedMatch() == null);
+        AgentGameTest.waitFor("the host ends the match", 30_000, () -> lobby.getHostedMatch() == null, () -> RiggedMatch.describe(lobby));
     }
 }

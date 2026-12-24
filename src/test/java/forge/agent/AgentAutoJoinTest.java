@@ -4,7 +4,6 @@ import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertFalse;
 import static org.testng.Assert.assertTrue;
 
-import java.net.ServerSocket;
 
 import org.testng.annotations.AfterMethod;
 import org.testng.annotations.BeforeClass;
@@ -184,9 +183,7 @@ public class AgentAutoJoinTest {
         return slot.getType() == LobbySlotType.REMOTE && slot.isReady() && slot.getDeck() != null;
     }
 
-    private static int freePort() throws Exception {
-        try (ServerSocket s = new ServerSocket(0)) {
-            return s.getLocalPort();
-        }
+    private static int freePort() {
+        return RiggedMatch.freePort();
     }
 }

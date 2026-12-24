@@ -104,13 +104,16 @@ public class CopilotHostTest {
         }
         if (host != null) {
             host.close();
-            loop.join(5_000);
+            if (loop != null) {
+                loop.join(5_000);
+            }
         }
     }
 
     private void host(final String copilotSeat) throws Exception {
         hostPort = RiggedMatch.freePort();
         host = new MatchHost(hostPort, 2, true);
+        host.startDelayMillis = RiggedMatch.START_DELAY_MILLIS;
         lobby = host.open();
         if (copilotSeat != null) {
             host.copilot = new Copilot(copilotSeat, 0, TOKEN);

@@ -68,6 +68,12 @@ jobs:
       - name: Test
         timeout-minutes: 60
         run: mvn -B test -DskipTests=false -Dforge.api="$FORGE_API" -Dforge.jar="$FORGE_JAR" -Dforge.home="$FORGE_HOME"
+      - name: Keep the test reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: surefire-reports-forge-${{ steps.download.outputs.version }}
+          path: target/surefire-reports
       - name: Keep the bridge built for it
         uses: actions/upload-artifact@v7
         with:
