@@ -7,6 +7,7 @@ import static org.testng.Assert.assertTrue;
 
 import java.util.HashSet;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -21,6 +22,7 @@ import com.google.gson.JsonObject;
 import forge.game.player.Player;
 import forge.gamemodes.match.LobbySlot;
 import forge.gamemodes.match.LobbySlotType;
+import forge.gamemodes.net.ChatMessage;
 import forge.gamemodes.net.server.FServerManager;
 import forge.gamemodes.net.server.ServerGameLobby;
 import forge.interfaces.IUpdateable;
@@ -259,6 +261,29 @@ public class AgentGameTest {
         final int shown = end.getAsJsonArray("chat").size();
         assertTrue(shown == 20 ? end.get("chatCount").getAsInt() >= 20 : end.get("chatCount").getAsInt() == shown, "chatCount counts every line: " + end);
         http.post("/disconnect", new JsonObject());
+    }
+
+    /** The session keeps the lines the status shows and no more, and counts every line it was sent. */
+    @Test
+    public void theStatusShowsTheLastChatLinesAndCountsThemAll() {
+        final AgentSession session = new AgentSession();
+        assertEquals(session.status().get("chat"), List.of());
+        assertEquals(session.status().get("chatCount"), 0);
+        for (int i = 1; i <= 19; i++) {
+            session.message(i % 2 == 0 ? "AgentBot" : null, "line " + i, ChatMessage.MessageType.PLAYER);
+        }
+        final List<?> few = (List<?>) session.status().get("chat");
+        assertEquals(few.size(), 19);
+        assertEquals(few.get(0), new AgentSession.ChatLine(null, "line 1"));
+        assertEquals(session.status().get("chatCount"), 19);
+        for (int i = 20; i <= 45; i++) {
+            session.message(i % 2 == 0 ? "AgentBot" : null, "line " + i, ChatMessage.MessageType.PLAYER);
+        }
+        final List<?> last = (List<?>) session.status().get("chat");
+        assertEquals(last.size(), 20, "the last 20 lines: " + last);
+        assertEquals(last.get(0), new AgentSession.ChatLine("AgentBot", "line 26"));
+        assertEquals(last.get(19), new AgentSession.ChatLine(null, "line 45"));
+        assertEquals(session.status().get("chatCount"), 45, "every line is counted");
     }
 
     private static boolean isMe(final JsonObject g, final JsonElement name) {

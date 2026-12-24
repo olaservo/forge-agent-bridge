@@ -87,36 +87,30 @@ final class Copilot {
         return HexFormat.of().formatHex(bytes);
     }
 
+    /** The copilot of a command line, as {@link HostOptions} reads it. */
+    static Copilot fromArgs(final String[] args) {
+        return HostOptions.parse(args).copilot();
+    }
+
     /**
      * The copilot that {@code --copilot <seat name>}, {@code --copilot-port <n>} and {@code --copilot-session <file>}
      * ask for, or null without the first. A port that is not a port number and a path that cannot be one are an
      * IllegalArgumentException.
      */
-    static Copilot fromArgs(final String[] args) {
-        String seat = null;
-        int port = 0;
+    static Copilot from(final HostOptions.Given given) {
+        final int port = given.number("--copilot-port", 0);
+        if (port < 0 || port > 65_535) {
+            throw new IllegalArgumentException("--copilot-port takes a port number, 0 for any free one, got " + port);
+        }
         Path session = null;
-        for (int i = 0; i + 1 < args.length; i++) {
-            if ("--copilot".equals(args[i])) {
-                seat = args[++i];
-            } else if ("--copilot-port".equals(args[i])) {
-                try {
-                    port = Integer.parseInt(args[++i]);
-                } catch (final NumberFormatException e) {
-                    port = -1;
-                }
-                if (port < 0 || port > 65_535) {
-                    throw new IllegalArgumentException("--copilot-port takes a port number, 0 for any free one, got " + args[i]);
-                }
-            } else if ("--copilot-session".equals(args[i])) {
-                try {
-                    session = Path.of(args[++i]).toAbsolutePath();
-                } catch (final InvalidPathException e) {
-                    throw new IllegalArgumentException("--copilot-session takes a file path: " + e.getMessage());
-                }
+        if (given.has("--copilot-session")) {
+            try {
+                session = Path.of(given.text("--copilot-session")).toAbsolutePath();
+            } catch (final InvalidPathException e) {
+                throw new IllegalArgumentException("--copilot-session takes a file path: " + e.getMessage());
             }
         }
-        return seat == null ? null : new Copilot(seat, port, System.getenv(TOKEN_ENV), session);
+        return given.has("--copilot") ? new Copilot(given.text("--copilot"), port, System.getenv(TOKEN_ENV), session) : null;
     }
 
     /** Opens the loopback port and starts watching the lobby for the seat. */
