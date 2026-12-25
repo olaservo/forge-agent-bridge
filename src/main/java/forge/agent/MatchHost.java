@@ -39,8 +39,10 @@ import forge.gamemodes.net.ChatMessage;
 import forge.gamemodes.net.EventParticipant;
 import forge.gamemodes.net.EventPhase;
 import forge.gamemodes.net.NetworkEvent;
+import forge.gamemodes.net.ProtocolMethod;
 import forge.gamemodes.net.client.ClientGameLobby;
 import forge.gamemodes.net.draft.BoosterDraftHost;
+import forge.gamemodes.net.event.GuiGameEvent;
 import forge.gamemodes.net.event.MessageEvent;
 import forge.gamemodes.net.event.ReceiveEventPoolEvent;
 import forge.gamemodes.net.event.UpdateLobbyPlayerEvent;
@@ -1438,6 +1440,7 @@ public final class MatchHost {
                     // the lobby, without which the client does not know it is seated. After the line, because a
                     // bridge whose client is reconnecting ends that on the line, and the client drops a lobby that
                     // comes before.
+                    endReconnect(i);
                     sendLobby();
                 }
                 for (int j = 0; j < lobby.getNumberOfSlots(); j++) {
@@ -1452,9 +1455,21 @@ public final class MatchHost {
                 if (event == null) {
                     // With no event this is the line a bridge ends its client's reconnect on, and the client
                     // dropped the lobby Forge sent before it.
+                    endReconnect(i);
                     server.updateLobbyState();
                 }
             }
+        }
+    }
+
+    /**
+     * Ends the reconnect of a Forge client that came back with no game running. The client ends one only on a game
+     * view, which Forge does not send then. It would log in again on a new connection, be refused, and lose what its
+     * player does. A view of no game is enough. Sent after the chat line that a bridge ends its own reconnect on.
+     */
+    private void endReconnect(final int slot) {
+        if (lobby.getHostedMatch() == null) {
+            server.sendToSlot(slot, new GuiGameEvent(ProtocolMethod.setGameView, null, 0L));
         }
     }
 
