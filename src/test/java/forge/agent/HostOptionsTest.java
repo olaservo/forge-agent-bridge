@@ -31,6 +31,8 @@ public class HostOptionsTest {
         assertFalse(plain.limited() || plain.exitWithParent());
         assertNull(plain.event());
         assertNull(plain.copilot());
+        assertNull(plain.helper());
+        assertNotNull(HostOptions.parse(new String[] {"--helper-session", "helper.json"}).helper());
         final HostOptions given = HostOptions.parse(new String[] {"--port", "36800", "--seats", "4", "--games", "3", "--ai", "2",
                 "--ai-deck", "one.dck", "--ai-deck", "two.dck", "--copilot", "Ada", "--exit-with-parent"});
         assertEquals(given.port(), 36800);

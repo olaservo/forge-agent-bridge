@@ -109,3 +109,12 @@ How it runs:
 - The program that reads this port must not also hold a seat in the game. The host cannot tell which client is the reader's, so the reader has to refuse: forge-mcp-server does.
 - A request needs `Authorization: Bearer <token>`, with the token the host was given in the environment variable `FORGE_COPILOT_TOKEN`. A request without it gets 401. A request with an `Origin` header, or with a `Host` header that names another host than 127.0.0.1, localhost or [::1], gets 403 before the token is looked at. Without the variable the host makes a random token and prints it nowhere, so the port answers nobody.
 - `--copilot-session <file>` writes `{"url", "token", "seat"}` to the file once the port is open, for a reader the host does not start, such as `forge-mcp-server copilot`. The host deletes the file when it stops, unless another host has written it since. On Windows the file is as private as the folder it is in.
+
+`--helper-session <file>` gives the lobby's chat to an agent that helps the players, which the host does not start. Without the option the host does none of this.
+
+- The host opens a port on 127.0.0.1, writes `{"url", "token"}` to the file, and deletes the file when it stops. The ready line ends with ` helperPort=<port>`. A request needs the token in an `Authorization: Bearer` header and no `Origin` header.
+- `GET /helper/chat` returns `last` and `lines`, the last 500 chat lines every player was sent: `n`, `at`, `from` (a player's lobby name, `Helper`, or null for a line of the host or of Forge) and `text`. With `?after=<n>` it returns the later lines and waits up to 25 seconds for one. Lines the host sent to one player, such as a refused deck, are not among them. They are in the host's error output.
+- `POST /helper/say {"text"}` says one line of at most 500 characters to every player as `Helper`. With `"to": <lobby name>` only that player gets it, and the line is kept with `to`.
+- `GET /helper/lobby` returns `forge`, `bridge` and `slots`, each with `slot`, `type`, `name` and `ready`.
+- The port has no route that acts for a seat or shows a seat's cards.
+- Each player who joins gets one chat line: "A helper reads this chat. Start a line with "help" to ask it about a problem." The host does not look at what a line starts with. That is for the agent to do.

@@ -74,7 +74,7 @@ import forge.util.NameGenerator;
  * of its own on the first free port from this host's plus 10, which {@code --event-id} tells whose decks it takes. Run it like {@link AgentMain}, from the folder that holds Forge's {@code res}:
  * {@code java -cp <this jar><path separator><forge jar> forge.agent.MatchHost [--port N] [--seats N] [--games N] [--ai N] [--ai-deck <file or name>]... [--limited]
  * [--draft | --sealed] [--set CODE | --cube NAME | --pool TYPE] [--choose TEXT]... [--variant NAME] [--rules TEXT] [--pod N] [--timer SECONDS] [--grace SECONDS]
- * [--tables N] [--event-id ID] [--copilot <seat name>] [--copilot-port N] [--copilot-session FILE] [--exit-with-parent]}.
+ * [--tables N] [--event-id ID] [--copilot <seat name>] [--copilot-port N] [--copilot-session FILE] [--helper-session FILE] [--exit-with-parent]}.
  */
 public final class MatchHost {
 
@@ -137,6 +137,8 @@ public final class MatchHost {
     private DraftTable table;
     /** Watches one seat for an advising agent, or null. */
     Copilot copilot;
+    /** Gives the chat to an agent that helps the players, or null. */
+    Helper helper;
 
     MatchHost(final int port, final int seats, final boolean limited) {
         this(port, seats, limited, 1);
@@ -233,6 +235,7 @@ public final class MatchHost {
         final int tables = options.tables();
         final HostEvent event = options.event();
         final Copilot copilot = options.copilot();
+        final Helper helper = options.helper();
 
         GuiBase.setInterface(new AgentGuiBase());
         System.err.println("[match-host] loading card database");
@@ -272,6 +275,17 @@ public final class MatchHost {
                 return;
             }
         }
+        host.helper = helper;
+        if (helper != null) {
+            try {
+                helper.start(lobby);
+            } catch (final IOException | RuntimeException e) {
+                System.err.println("[match-host] could not start the helper's port: " + e);
+                host.close();
+                System.exit(1);
+                return;
+            }
+        }
         Runtime.getRuntime().addShutdownHook(new Thread(host::closeOwn, "MatchHost-Shutdown"));
         for (int i = seats - ai; i < seats; i++) {
             System.out.println("MATCH_HOST_AI slot=" + i + " name=" + lobby.getSlot(i).getName() + " deck=" + (event == null ? lobby.getSlot(i).getDeckName() : ""));
@@ -284,7 +298,8 @@ public final class MatchHost {
                 + (event == null ? "" : " event=" + event.formatName())
                 + (tables > 0 ? " tables=" + tables : "")
                 + (host.table == null ? "" : " table=" + host.table.port())
-                + (host.copilot == null ? "" : host.copilot.readyLine()));
+                + (host.copilot == null ? "" : host.copilot.readyLine())
+                + (host.helper == null ? "" : host.helper.readyLine()));
         System.out.flush();
         try {
             host.run();
@@ -344,7 +359,7 @@ public final class MatchHost {
         lobby = new ServerGameLobby();
         server.startServer(port);
         server.setLobby(lobby);
-        server.setLobbyListener(new NoScreen());
+        server.setLobbyListener(listener());
         lobby.setListener(new IUpdateable() {
             @Override
             public void update(final boolean fullUpdate) {
@@ -708,6 +723,19 @@ public final class MatchHost {
         }
     }
 
+    /** The listener between host commands: it gives the chat to the helper, when there is one. */
+    private ILobbyListener listener() {
+        return new NoScreen() {
+            @Override
+            public void message(final String source, final String message, final ChatMessage.MessageType type) {
+                final Helper h = helper;
+                if (h != null) {
+                    h.heard(source, message);
+                }
+            }
+        };
+    }
+
     /** Gives Forge a host command and returns what it said in chat, which is how it answers one. */
     private String askForge(final String command) {
         final String[] said = new String[1];
@@ -723,7 +751,7 @@ public final class MatchHost {
             // Forge finds the record and then takes it, and a login in between leaves it nothing to take.
             log("a player logged in again as the host asked Forge to drop a slot: " + e);
         } finally {
-            server.setLobbyListener(new NoScreen());
+            server.setLobbyListener(listener());
         }
         return said[0];
     }
@@ -1269,6 +1297,11 @@ public final class MatchHost {
                 copilot.stop();
             }
         });
+        closing("the helper's port", () -> {
+            if (helper != null) {
+                helper.stop();
+            }
+        });
         closing("the draft's clocks", () -> {
             // A draft that is still running has pick and grace clocks of its own, which stopServer leaves running.
             final BoosterDraftHost draftHost = lobby == null ? null : lobby.getDraftHost();
@@ -1453,6 +1486,9 @@ public final class MatchHost {
                     }
                     final String plays = slot.getDeck() == null ? " and takes part in the event, then plays the deck it builds." : " and plays the deck " + slot.getDeckName() + ".";
                     server.sendToSlot(i, new MessageEvent(slot.getName() + " is Forge's AI" + plays));
+                }
+                if (helper != null) {
+                    server.sendToSlot(i, new MessageEvent(Helper.NOTICE));
                 }
                 server.sendToSlot(i, new MessageEvent(FORGE_BUILD + Versions.forge() + ". Every player needs the same build."));
                 if (event == null) {

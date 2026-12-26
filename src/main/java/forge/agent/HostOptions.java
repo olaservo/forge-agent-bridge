@@ -15,13 +15,14 @@ import java.util.stream.Stream;
  * @param aiDecks each {@code --ai-deck} in the order given
  * @param event the draft or sealed event, or null
  * @param copilot the copilot of {@code --copilot}, or null
+ * @param helper the helper's port of {@code --helper-session}, or null
  */
 record HostOptions(int port, int seats, boolean limited, int games, int ai, List<String> aiDecks, int tables, String eventId,
-        HostEvent event, Copilot copilot, boolean exitWithParent) {
+        HostEvent event, Copilot copilot, Helper helper, boolean exitWithParent) {
 
     private static final List<String> NUMBERS = List.of("--port", "--seats", "--games", "--ai", "--pod", "--timer", "--grace", "--tables", "--copilot-port");
     private static final List<String> TEXTS = List.of("--ai-deck", "--set", "--cube", "--pool", "--choose", "--variant", "--rules", "--event-id",
-            "--copilot", "--copilot-session");
+            "--copilot", "--copilot-session", "--helper-session");
     private static final List<String> FLAGS = List.of("--limited", "--draft", "--sealed", ParentWatch.FLAG);
 
     static HostOptions parse(final String[] args) {
@@ -35,6 +36,7 @@ record HostOptions(int port, int seats, boolean limited, int games, int ai, List
         final boolean limited = given.has("--limited") || eventId != null;
         final HostEvent event = HostEvent.from(given);
         final Copilot copilot = Copilot.from(given);
+        final Helper helper = Helper.from(given);
         String problem = MatchHost.seatsProblem(seats, limited, ai, aiDecks.size(), event);
         if (problem == null && games != 1 && games != 3 && games != 5) {
             problem = "--games takes 1, 3 or 5, got " + games;
@@ -45,7 +47,7 @@ record HostOptions(int port, int seats, boolean limited, int games, int ai, List
         if (problem != null) {
             throw new IllegalArgumentException(problem);
         }
-        return new HostOptions(given.number("--port", 36743), seats, limited, games, ai, aiDecks, tables, eventId, event, copilot, given.has(ParentWatch.FLAG));
+        return new HostOptions(given.number("--port", 36743), seats, limited, games, ai, aiDecks, tables, eventId, event, copilot, helper, given.has(ParentWatch.FLAG));
     }
 
     /** What a command line gave each option. Every name on it is an option of the host, and every number reads as one. */
