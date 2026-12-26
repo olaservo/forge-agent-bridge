@@ -541,13 +541,7 @@ public class AgentDraftTableTest {
             state(wrong, 401);
         }
         assertFalse(state(first, 200).get("started").getAsBoolean(), "requests with no code are not counted");
-        for (int i = 0; i < 9; i++) {
-            state(wrong, 401);
-        }
-        state(second, 200);
-        for (int i = 0; i < 10; i++) {
-            assertEquals(state(wrong, 401).get("error").getAsString().substring(0, 7), "No seat", "a right code clears the count");
-        }
+        assertEquals(state(wrong, 401).get("error").getAsString().substring(0, 7), "No seat", "a right code does not clear the count");
         assertTrue(state(wrong, 429).get("error").getAsString().contains("Wait a minute"));
         assertEquals(state(first, 429).keySet(), Set.of("error"), "a right code has to wait too");
         assertEquals(act(second, "row 1", "1:1", 429).keySet(), Set.of("error"));

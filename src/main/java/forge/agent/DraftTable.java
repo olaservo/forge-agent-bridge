@@ -245,7 +245,8 @@ final class DraftTable {
 
     /**
      * The slot a new request is for, null when it has none, or {@link #WAIT}. A wrong code is counted against the
-     * address it comes from, and a right one clears the count. A request with no code is not counted.
+     * address it comes from. A right one does not clear the count, or a seated player could guess at the other seat's
+     * code without end. A request with no code is not counted.
      */
     private synchronized Integer admit(final HttpExchange ex) {
         if (ex.getRequestHeaders().getFirst("Authorization") == null) {
@@ -258,9 +259,7 @@ final class DraftTable {
         }
         refusedUntil.remove(asks);
         final Integer slot = slotOf(ex);
-        if (slot != null) {
-            wrongCodes.remove(asks);
-        } else if (wrongCodes.merge(asks, 1, Integer::sum) >= WRONG_CODES) {
+        if (slot == null && wrongCodes.merge(asks, 1, Integer::sum) >= WRONG_CODES) {
             wrongCodes.remove(asks);
             refusedUntil.put(asks, System.nanoTime() + refusedMillis * 1_000_000);
         }
