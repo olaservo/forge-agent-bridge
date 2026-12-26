@@ -79,7 +79,7 @@
 </header>
 <div id="message" hidden>
   <p id="say"></p>
-  <form id="enter" hidden><label>Code <input id="code" maxlength="8" autocomplete="off"></label> <button>Open</button></form>
+  <form id="enter" hidden><label>Code <input id="code" maxlength="4" autocomplete="off"></label> <button>Open</button></form>
 </div>
 <main id="main" hidden>
   <div id="play">
@@ -503,6 +503,12 @@ async function follow() {
       if (res.status === 401) {
         showMessage(code ? body.error : ENTER, true);
         return;
+      }
+      if (res.status === 429) {
+        // Too many wrong codes came from this address, and the host refuses its codes for a minute.
+        $("problem").textContent = body.error;
+        await new Promise((done) => setTimeout(done, 10000));
+        continue;
       }
       if (!res.ok) throw new Error(body.error);
       $("problem").textContent = "";

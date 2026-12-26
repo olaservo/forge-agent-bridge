@@ -172,7 +172,8 @@ public class AgentHostedMatchTest {
         second.post("/sit", BridgeHttp.body("port", hostPort, "name", "SecondBot", "deckFile", PRECON_FILE));
 
         AgentGameTest.waitFor("the host says in chat that the 40-card deck is not legal", 20_000,
-                () -> chat(first).contains("FirstBot's deck Agent Hosted Match Test is not legal here"), () -> chat(first));
+                () -> chat(first).contains("FirstBot's deck Agent Hosted Match Test is not legal here: should have at least 60 cards. "
+                        + "Its main deck has 40 cards. Choose another deck."), () -> chat(first));
         // Under test the bridge runs from classes and the Forge jar is on the classpath.
         AgentGameTest.waitFor("each player who joins is told the host's Forge build", 10_000,
                 () -> chat(second).contains(MatchHost.FORGE_BUILD + Versions.forge() + "."), () -> chat(second));

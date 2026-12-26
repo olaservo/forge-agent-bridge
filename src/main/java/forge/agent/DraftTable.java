@@ -38,13 +38,20 @@ import forge.item.PaperCard;
  * move that names cards. The last two need the code in an {@code Authorization: Bearer} header. Sent without one,
  * they are for the slot whose player joined the lobby from the address that asks, when one slot alone did: a
  * phone's browser then needs only the address, and no code typed from the chat.
+ *
+ * <p>A code is short enough to type on a phone, so it can be guessed. An address that has sent ten wrong codes
+ * is answered 429 for a minute, whatever code it sends.
  */
 final class DraftTable {
 
     private static final String PAGE = "table.html";
     /** No letter or digit that reads as another one, since a code may be typed from another machine's screen. */
     private static final String CODE_LETTERS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
-    private static final int CODE_LENGTH = 8;
+    private static final int CODE_LENGTH = 4;
+    /** How many wrong codes an address may send before its codes are refused for a time. */
+    private static final int WRONG_CODES = 10;
+    /** What {@link #admit} answers for an address that has to wait. No slot has this number. */
+    private static final Integer WAIT = -1;
     private static final long WAIT_MILLIS = 25_000;
     private static final int MAX_BODY = 4096;
 
@@ -57,10 +64,16 @@ final class DraftTable {
     private final Gson gson = new GsonBuilder().serializeNulls().disableHtmlEscaping()
             .registerTypeHierarchyAdapter(PaperCard.class, (JsonSerializer<PaperCard>) (card, type, context) -> context.serialize(Snapshots.describe(card)))
             .create();
+    /** How long the codes of an address that sent too many wrong ones are refused. The tests set a shorter time. */
+    long refusedMillis = 60_000;
     /** Each slot's code. Guarded by this, as are the fields below and the draft. */
     private final Map<Integer, String> codes = new HashMap<>();
     /** The address each slot's player joined the lobby from. */
     private final Map<Integer, InetAddress> joinedFrom = new HashMap<>();
+    /** The wrong codes each address has sent since its last right one. */
+    private final Map<InetAddress, Integer> wrongCodes = new HashMap<>();
+    /** When an address that sent too many may send a code again, as a System.nanoTime. */
+    private final Map<InetAddress, Long> refusedUntil = new HashMap<>();
     private final String rules;
     /** The seat each slot drafts in and the two names by seat, once the draft has started. */
     private Map<Integer, Integer> seats;
@@ -109,8 +122,8 @@ final class DraftTable {
 
     /**
      * The page's address for the player in a slot. Before the draft each call makes a new code, so that a player
-     * who left the slot does not hold the next one's. The address is the one of this machine that the player's
-     * connection reaches.
+     * who left the slot does not hold the next one's. No two slots have the same code. The address is the one of
+     * this machine that the player's connection reaches.
      */
     synchronized String linkFor(final int slot, final SocketAddress player) {
         if (player instanceof InetSocketAddress remote && remote.getAddress() != null) {
@@ -119,11 +132,16 @@ final class DraftTable {
             joinedFrom.remove(slot);
         }
         if (seats == null || !codes.containsKey(slot)) {
-            final StringBuilder code = new StringBuilder();
-            for (int i = 0; i < CODE_LENGTH; i++) {
-                code.append(CODE_LETTERS.charAt(random.nextInt(CODE_LETTERS.length())));
-            }
-            codes.put(slot, code.toString());
+            String code;
+            do {
+                final StringBuilder letters = new StringBuilder();
+                for (int i = 0; i < CODE_LENGTH; i++) {
+                    letters.append(CODE_LETTERS.charAt(random.nextInt(CODE_LETTERS.length())));
+                }
+                code = letters.toString();
+                // Not another slot's, and not the one this slot had.
+            } while (codes.containsValue(code));
+            codes.put(slot, code);
             // A request that waits with the old code is answered that it has none.
             notifyAll();
         }
@@ -193,8 +211,10 @@ final class DraftTable {
                 json(ex, 404, Map.of("error", "GET /, GET /state and POST /act are the routes"));
                 return;
             }
-            final Integer slot = slotOf(ex);
-            if (slot == null) {
+            final Integer slot = admit(ex);
+            if (WAIT.equals(slot)) {
+                json(ex, 429, Map.of("error", "Too many wrong codes from this device. Wait a minute, then try again."));
+            } else if (slot == null) {
                 refuse(ex);
             } else if (state) {
                 final Map<String, Object> seen = state(ex, slot);
@@ -221,6 +241,29 @@ final class DraftTable {
         final String problem = ex.getRequestHeaders().getFirst("Authorization") == null
                 ? "The host cannot tell which seat this device has." : "No seat has this code.";
         json(ex, 401, Map.of("error", problem + " The host sends each player theirs in the Forge lobby's chat."));
+    }
+
+    /**
+     * The slot a new request is for, null when it has none, or {@link #WAIT}. A wrong code is counted against the
+     * address it comes from. A right one does not clear the count, or a seated player could guess at the other seat's
+     * code without end. A request with no code is not counted.
+     */
+    private synchronized Integer admit(final HttpExchange ex) {
+        if (ex.getRequestHeaders().getFirst("Authorization") == null) {
+            return slotOf(ex);
+        }
+        final InetAddress asks = ex.getRemoteAddress().getAddress();
+        final Long until = refusedUntil.get(asks);
+        if (until != null && until - System.nanoTime() > 0) {
+            return WAIT;
+        }
+        refusedUntil.remove(asks);
+        final Integer slot = slotOf(ex);
+        if (slot == null && wrongCodes.merge(asks, 1, Integer::sum) >= WRONG_CODES) {
+            wrongCodes.remove(asks);
+            refusedUntil.put(asks, System.nanoTime() + refusedMillis * 1_000_000);
+        }
+        return slot;
     }
 
     private synchronized Integer slotOf(final HttpExchange ex) {
