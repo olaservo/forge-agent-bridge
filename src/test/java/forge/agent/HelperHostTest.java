@@ -27,7 +27,7 @@ import com.google.gson.JsonParser;
 
 /**
  * {@link MatchHost} with a {@link Helper}: two bridge seats join, one asks for help in chat, and the helper's port
- * gives the line and says the answer to that seat alone and to both.
+ * gives the line and says the answer to that seat alone and to both. It also gives the lines the host sent to one seat.
  */
 public class HelperHostTest {
 
@@ -89,6 +89,17 @@ public class HelperHostTest {
         return JsonParser.parseString(res.body()).getAsJsonObject();
     }
 
+    /** Whether the helper's chat has the line as one the host sent to that player alone. */
+    private boolean told(final String token, final String to, final String text) throws Exception {
+        for (final JsonElement line : send(request("/helper/chat", token).GET().build(), 200).getAsJsonArray("lines")) {
+            final JsonObject l = line.getAsJsonObject();
+            if (l.get("from").isJsonNull() && l.has("to") && to.equals(l.get("to").getAsString()) && text.equals(l.get("text").getAsString())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private JsonObject say(final JsonObject body, final int expected) throws Exception {
         return send(request("/helper/say", host.helper.token()).POST(HttpRequest.BodyPublishers.ofString(body.toString())).build(), expected);
     }
@@ -123,6 +134,10 @@ public class HelperHostTest {
         final BridgeHttp ada = sit("Ada");
         final BridgeHttp ben = sit("Ben");
         AgentGameTest.waitFor("each player is told of the helper", 10_000, () -> chat(ada).contains(Helper.NOTICE) && chat(ben).contains(Helper.NOTICE));
+        // The last line the host sends a player who joins is the one about its Forge build.
+        final String build = MatchHost.FORGE_BUILD + Versions.forge() + ". Every player needs the same build.";
+        AgentGameTest.waitFor("the helper has the lines the host sent each player", 10_000, () -> told(token, "Ada", build) && told(token, "Ben", build));
+        assertTrue(told(token, "Ben", Helper.NOTICE));
         final JsonArray slots = send(request("/helper/lobby", token).GET().build(), 200).getAsJsonArray("slots");
         assertEquals(slots.size(), 2);
         assertEquals(slots.get(0).getAsJsonObject().get("name").getAsString(), "Ada");

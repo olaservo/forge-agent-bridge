@@ -1110,7 +1110,7 @@ public final class MatchHost {
         for (int i = 0; i < lobby.getNumberOfSlots(); i++) {
             final RemoteClient client = server.getClientBySlotIndex(i);
             if (client != null && client.getRemoteAddress() != null) {
-                server.sendToSlot(i, new MessageEvent(tableLine(number, tablePort, client.getRemoteAddress())));
+                tell(i, tableLine(number, tablePort, client.getRemoteAddress()));
             }
         }
     }
@@ -1388,12 +1388,33 @@ public final class MatchHost {
             final String problem = enforce ? format.getDeckConformanceProblem(deck) : null;
             if (problem != null) {
                 if (refused.put(i, deck) != deck) {
-                    say(slot.getName() + "'s deck " + deck.getName() + " is not legal here: " + problem + ". Choose another deck.");
+                    say(refusal(slot.getName(), deck.getName(), deck.getMain().countAll(), problem, format.getMainRange().getMinimum(), eventTag != null));
                 }
                 ready = false;
             }
         }
         return ready && taken >= 2 && players >= 1 && (!eventOver || onlyTwo(players, taken));
+    }
+
+    /**
+     * The chat line for a deck that breaks the rules: its name, the size of its main deck, Forge's reason and what
+     * the player does next. A deck from an event is one the player built, so the line says how to mend it.
+     *
+     * @param main the cards in the main deck
+     * @param minimum the fewest the format takes there
+     * @param fromEvent true in a lobby that takes the decks of a draft or sealed event
+     */
+    static String refusal(final String player, final String deck, final int main, final String problem, final int minimum, final boolean fromEvent) {
+        final String next;
+        if (!fromEvent) {
+            next = "Choose another deck.";
+        } else if (main < minimum) {
+            next = "Open it in Forge's deck editor, add cards from your pool or basic lands until the main deck has at least " + minimum
+                    + ", save it and press Ready again.";
+        } else {
+            next = "Change it in Forge's deck editor, save it and press Ready again.";
+        }
+        return player + "'s deck " + deck + " is not legal here: " + problem + ". Its main deck has " + main + (main == 1 ? " card. " : " cards. ") + next;
     }
 
     /**
@@ -1457,19 +1478,19 @@ public final class MatchHost {
                 // A slot reads REMOTE a moment before Forge maps its client to it, and until then a message
                 // for the slot reaches nobody.
                 if (event != null && !eventOver) {
-                    server.sendToSlot(i, new MessageEvent(eventNotice()));
+                    tell(i, eventNotice());
                     if (table != null) {
                         final String link = table.linkFor(i, from);
-                        server.sendToSlot(i, new MessageEvent(TABLE_LINK + link));
-                        server.sendToSlot(i, new MessageEvent(TABLE_SHORT + link.substring("http://".length(), link.indexOf("/#"))));
+                        tell(i, TABLE_LINK + link);
+                        tell(i, TABLE_SHORT + link.substring("http://".length(), link.indexOf("/#")));
                     }
                 } else if (event != null) {
-                    server.sendToSlot(i, new MessageEvent("The " + event.formatName() + AgentSession.EVENT_OVER + "A match here takes a deck built from "
-                            + "its pool. Ready with yours, or leave the lobby if you were not in the event: the match waits for every player in it."));
-                    openTables.forEach((number, tablePort) -> server.sendToSlot(slotIndex, new MessageEvent(tableLine(number, tablePort, from))));
+                    tell(i, "The " + event.formatName() + AgentSession.EVENT_OVER + "A match here takes a deck built from "
+                            + "its pool. Ready with yours, or leave the lobby if you were not in the event: the match waits for every player in it.");
+                    openTables.forEach((number, tablePort) -> tell(slotIndex, tableLine(number, tablePort, from)));
                 } else if (deckEvent != null) {
-                    server.sendToSlot(i, new MessageEvent("This table is for two players from the draft. Choose the deck you built from your pool and ready up. "
-                            + "The match starts when both are ready."));
+                    tell(i, "This table is for two players from the draft. Choose the deck you built from your pool and ready up. "
+                            + "The match starts when both are ready.");
                 }
                 if (event != null) {
                     // Forge gives a drafter's seat to a new client under its name and sends it the pack, but not
@@ -1485,12 +1506,12 @@ public final class MatchHost {
                         continue;
                     }
                     final String plays = slot.getDeck() == null ? " and takes part in the event, then plays the deck it builds." : " and plays the deck " + slot.getDeckName() + ".";
-                    server.sendToSlot(i, new MessageEvent(slot.getName() + " is Forge's AI" + plays));
+                    tell(i, slot.getName() + " is Forge's AI" + plays);
                 }
                 if (helper != null) {
-                    server.sendToSlot(i, new MessageEvent(Helper.NOTICE));
+                    tell(i, Helper.NOTICE);
                 }
-                server.sendToSlot(i, new MessageEvent(FORGE_BUILD + Versions.forge() + ". Every player needs the same build."));
+                tell(i, FORGE_BUILD + Versions.forge() + ". Every player needs the same build.");
                 if (event == null) {
                     // With no event this is the line a bridge ends its client's reconnect on, and the client
                     // dropped the lobby Forge sent before it.
@@ -1515,6 +1536,15 @@ public final class MatchHost {
     private void say(final String text) {
         log(text);
         server.broadcast(new MessageEvent(text));
+    }
+
+    /** Says a line to the player in one slot. The helper is given it too, without the code of a seat's draft page. */
+    private void tell(final int slot, final String text) {
+        server.sendToSlot(slot, new MessageEvent(text));
+        final Helper h = helper;
+        if (h != null) {
+            h.told(lobby.getSlot(slot).getName(), text.startsWith(TABLE_LINK) ? text.substring(0, text.lastIndexOf("/#")) : text);
+        }
     }
 
     private static void log(final String line) {

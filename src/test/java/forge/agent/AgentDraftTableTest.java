@@ -46,6 +46,8 @@ import forge.model.FModel;
 public class AgentDraftTableTest {
 
     private static final String CUBE = "Cube Tutor 720";
+    /** No code has a 0. */
+    private static final String WRONG_CODE = "0000";
 
     private final HttpClient http = HttpClient.newHttpClient();
     private final List<AgentBridge> bridges = new ArrayList<>();
@@ -454,7 +456,7 @@ public class AgentDraftTableTest {
         assertEquals(act(first, "row 1", "1:1", 409).get("error").getAsString(), "The draft has not started.");
 
         table.start(Map.of(0, 1, 1, 0), List.of("Second", "First"));
-        assertEquals(table.linkFor(0, null).substring(table.linkFor(0, null).length() - 8), first.code, "a player who reconnects keeps the code");
+        assertEquals(table.linkFor(0, null).substring(table.linkFor(0, null).length() - 4), first.code, "a player who reconnects keeps the code");
         final JsonObject waiting = state(first, 200);
         assertNull(table.forCopilot(0, "Second"), "another seat's name");
         assertNull(table.forCopilot(2, "First"), "no such slot");
@@ -513,13 +515,49 @@ public class AgentDraftTableTest {
         table.start(Map.of(0, 0, 1, 1), List.of("First", "Second"));
         assertEquals(send(bare, 200).get("you").getAsString(), "First");
         assertEquals(state(second, 200).get("you").getAsString(), "Second");
-        assertEquals(state(new Page(first.base, "22222222"), 401).get("error").getAsString().substring(0, 7), "No seat", "a wrong code is not helped by the address");
+        assertEquals(state(new Page(first.base, WRONG_CODE), 401).get("error").getAsString().substring(0, 7), "No seat", "a wrong code is not helped by the address");
 
         table.linkFor(1, new InetSocketAddress(here, 50_001));
         assertEquals(send(bare, 401).get("error").getAsString().substring(0, 15), "The host cannot");
         assertEquals(state(first, 200).get("you").getAsString(), "First");
         table.linkFor(1, null);
         assertEquals(send(bare, 200).get("you").getAsString(), "First");
+    }
+
+    /** A code is short enough to guess, so an address that sends ten wrong ones has to wait, whatever it sends next. */
+    @Test(timeOut = 30_000)
+    public void anAddressThatSendsTenWrongCodesHasToWait() throws Exception {
+        table = DraftTable.open(TableDraft.Format.GRID, new GridDraft(cards(18)), CUBE, "Grid draft. Rules.", 0);
+        table.refusedMillis = 2_000;
+        final Page first = page(table.linkFor(0, null));
+        final Page second = page(table.linkFor(1, null));
+        assertNotEquals(first.code, second.code);
+        final Page wrong = new Page(first.base, WRONG_CODE);
+        final HttpRequest bare = HttpRequest.newBuilder(URI.create(first.base + "/state")).GET().build();
+        for (int i = 0; i < 12; i++) {
+            send(bare, 401);
+        }
+        for (int i = 0; i < 9; i++) {
+            state(wrong, 401);
+        }
+        assertFalse(state(first, 200).get("started").getAsBoolean(), "requests with no code are not counted");
+        for (int i = 0; i < 9; i++) {
+            state(wrong, 401);
+        }
+        state(second, 200);
+        for (int i = 0; i < 10; i++) {
+            assertEquals(state(wrong, 401).get("error").getAsString().substring(0, 7), "No seat", "a right code clears the count");
+        }
+        assertTrue(state(wrong, 429).get("error").getAsString().contains("Wait a minute"));
+        assertEquals(state(first, 429).keySet(), Set.of("error"), "a right code has to wait too");
+        assertEquals(act(second, "row 1", "1:1", 429).keySet(), Set.of("error"));
+        assertEquals(send(bare, 401).get("error").getAsString().substring(0, 15), "The host cannot", "a request with no code does not wait");
+        Thread.sleep(2_100);
+        state(first, 200);
+        for (int i = 0; i < 9; i++) {
+            state(wrong, 401);
+        }
+        state(second, 200);
     }
 
     @Test
@@ -562,6 +600,30 @@ public class AgentDraftTableTest {
         assertFalse(expected.toString().contains(page.code()));
     }
 
+    /** The helper is given the lines the host sent a player, and the address of the player's page without its code. */
+    @Test(timeOut = 300_000)
+    public void theHelperIsNotGivenASeatsCode() throws Exception {
+        host(TableDraft.Format.GRID, 120);
+        host.helper = new Helper(null);
+        host.helper.start(lobby);
+        final Page page = pageOf(sit("NinthBot"));
+        final HttpRequest chat = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + host.helper.port() + "/helper/chat"))
+                .header("Authorization", "Bearer " + host.helper.token()).GET().build();
+        final List<String> told = new ArrayList<>();
+        AgentGameTest.waitFor("the helper has the line with the page's address", 10_000, () -> {
+            told.clear();
+            for (final JsonElement line : send(chat, 200).getAsJsonArray("lines")) {
+                final JsonObject l = line.getAsJsonObject();
+                if (l.has("to") && "NinthBot".equals(l.get("to").getAsString())) {
+                    told.add(l.get("text").getAsString());
+                }
+            }
+            return told.contains(MatchHost.TABLE_SHORT + page.base.substring("http://".length()));
+        });
+        assertTrue(told.contains(MatchHost.TABLE_LINK + page.base), told.toString());
+        assertFalse(told.toString().contains("/#"), told.toString());
+    }
+
     @Test(timeOut = 300_000)
     public void twoSeatsDraftAGridAndPlay() throws Exception {
         host(TableDraft.Format.GRID, 120);
@@ -588,6 +650,12 @@ public class AgentDraftTableTest {
             assertTrue(pool.get("name").getAsString().startsWith("Draft - " + CUBE), pool.get("name").getAsString());
         }
         AgentGameTest.waitFor("the host says the draft is over", 10_000, () -> chat(a).contains("The draft is over"));
+        // A deck with too few cards is refused with what its player does next.
+        assertEquals(built(a, 0).get("problem").getAsString(), "should have at least 40 cards");
+        ready(a);
+        AgentGameTest.waitFor("the host says how to mend the deck", 20_000, () -> chat(a).contains("FirstBot's deck Draft - " + CUBE)
+                && chat(a).contains(" is not legal here: should have at least 40 cards. Its main deck has 23 cards. Open it in Forge's deck editor, "
+                        + "add cards from your pool or basic lands until the main deck has at least 40, save it and press Ready again."), () -> chat(a));
         for (final BridgeHttp seat : List.of(a, b)) {
             deck(seat);
             ready(seat);
@@ -778,6 +846,11 @@ public class AgentDraftTableTest {
     }
 
     private static void deck(final BridgeHttp seat) throws Exception {
+        assertTrue(built(seat, 17).get("problem").isJsonNull());
+    }
+
+    /** Builds a deck of 23 cards of the pool and that many Plains, and returns the bridge's answer. */
+    private static JsonObject built(final BridgeHttp seat, final int plains) throws Exception {
         final JsonArray main = new JsonArray();
         for (final JsonElement c : seat.get("/draft/pool").getAsJsonArray("cards")) {
             if (main.size() < 23) {
@@ -785,8 +858,8 @@ public class AgentDraftTableTest {
             }
         }
         final JsonObject lands = new JsonObject();
-        lands.addProperty("Plains", 17);
-        assertTrue(seat.post("/draft/deck", BridgeHttp.body("main", main, "lands", lands)).get("problem").isJsonNull());
+        lands.addProperty("Plains", plains);
+        return seat.post("/draft/deck", BridgeHttp.body("main", main, "lands", lands));
     }
 
     private static String chat(final BridgeHttp seat) throws Exception {
@@ -798,7 +871,7 @@ public class AgentDraftTableTest {
     }
 
     private static Page page(final String link) {
-        final Matcher m = Pattern.compile("(http://[^/]+)/#(\\w{8})$").matcher(link);
+        final Matcher m = Pattern.compile("(http://[^/]+)/#([A-HJKMNP-Z2-9]{4})$").matcher(link);
         assertTrue(m.find(), link);
         return new Page(m.group(1), m.group(2));
     }

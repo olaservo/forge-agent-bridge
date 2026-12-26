@@ -39,7 +39,7 @@ import forge.gamemodes.net.server.ServerGameLobby;
  * A port for an agent that helps the players of a {@link MatchHost} through its chat. It reads the chat and
  * speaks in it, and has no route that acts for a seat or shows a seat's cards.
  *
- * <p>{@code GET /helper/chat} returns the chat lines the host has seen, each with a number. With
+ * <p>{@code GET /helper/chat} returns the chat lines the host has seen or sent, each with a number. With
  * {@code ?after=<n>} it returns the later ones and waits for one when there is none. {@code POST /helper/say}
  * takes {@code {"text"}} and says it to every player, or with {@code "to": <lobby name>} to that player alone.
  * {@code GET /helper/lobby} is who sits in which slot. The port is on 127.0.0.1 and a request needs the token in
@@ -149,6 +149,11 @@ final class Helper {
     void heard(final String source, final String text) {
         // Forge marks the first slot's player as the host in chat. On this host that player is one like any other.
         keep(source != null && source.endsWith(HOST_MARK) ? source.substring(0, source.length() - HOST_MARK.length()) : source, null, text);
+    }
+
+    /** A chat line the host sent to one player. */
+    void told(final String to, final String text) {
+        keep(null, to, text);
     }
 
     private synchronized void keep(final String from, final String to, final String text) {
