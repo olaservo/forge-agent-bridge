@@ -87,6 +87,7 @@ public final class MatchHost {
     static final String FORGE_BUILD = "This host runs Forge ";
     /** How the line begins that sends a player the address of the draft's page. */
     static final String TABLE_LINK = "Draft in a web browser at this address. It is for your seat only: ";
+    static final String TABLE_SHORT = "To type it on the device you joined with, this is enough: ";
 
     private final int port;
     private final int seats;
@@ -1425,7 +1426,9 @@ public final class MatchHost {
                 if (event != null && !eventOver) {
                     server.sendToSlot(i, new MessageEvent(eventNotice()));
                     if (table != null) {
-                        server.sendToSlot(i, new MessageEvent(TABLE_LINK + table.linkFor(i, from)));
+                        final String link = table.linkFor(i, from);
+                        server.sendToSlot(i, new MessageEvent(TABLE_LINK + link));
+                        server.sendToSlot(i, new MessageEvent(TABLE_SHORT + link.substring("http://".length(), link.indexOf("/#"))));
                     }
                 } else if (event != null) {
                     server.sendToSlot(i, new MessageEvent("The " + event.formatName() + AgentSession.EVENT_OVER + "A match here takes a deck built from "

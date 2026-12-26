@@ -488,7 +488,9 @@ function show(next) {
   draw();
 }
 
-const headers = () => ({ Authorization: "Bearer " + code });
+// Without a code the host goes by the address this device joined the lobby from.
+const ENTER = "Enter the code at the end of the address the host sent you in the Forge lobby's chat.";
+const headers = () => (code ? { Authorization: "Bearer " + code } : {});
 
 async function follow() {
   const mine = ++run;
@@ -499,7 +501,7 @@ async function follow() {
       const body = await res.json();
       if (mine !== run) return;
       if (res.status === 401) {
-        showMessage(body.error, true);
+        showMessage(code ? body.error : ENTER, true);
         return;
       }
       if (!res.ok) throw new Error(body.error);
@@ -544,8 +546,7 @@ addEventListener("hashchange", () => {
   follow();
 });
 
-if (code) follow();
-else showMessage("Enter the code at the end of the address the host sent you in the Forge lobby's chat.", true);
+follow();
 </script>
 </body>
 </html>

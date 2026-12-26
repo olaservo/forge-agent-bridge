@@ -35,7 +35,9 @@ import forge.item.PaperCard;
  *
  * <p>{@code GET /} is the page. {@code GET /state} is what the code's seat sees, and with {@code ?after=<rev>} it
  * waits for a change. {@code POST /act} takes {@code {"action", "at"}}, with {@code cards} and {@code give} for a
- * move that names cards. The last two need the code in an {@code Authorization: Bearer} header.
+ * move that names cards. The last two need the code in an {@code Authorization: Bearer} header. Sent without one,
+ * they are for the slot whose player joined the lobby from the address that asks, when one slot alone did: a
+ * phone's browser then needs only the address, and no code typed from the chat.
  */
 final class DraftTable {
 
@@ -57,6 +59,8 @@ final class DraftTable {
             .create();
     /** Each slot's code. Guarded by this, as are the fields below and the draft. */
     private final Map<Integer, String> codes = new HashMap<>();
+    /** The address each slot's player joined the lobby from. */
+    private final Map<Integer, InetAddress> joinedFrom = new HashMap<>();
     private final String rules;
     /** The seat each slot drafts in and the two names by seat, once the draft has started. */
     private Map<Integer, Integer> seats;
@@ -109,6 +113,11 @@ final class DraftTable {
      * connection reaches.
      */
     synchronized String linkFor(final int slot, final SocketAddress player) {
+        if (player instanceof InetSocketAddress remote && remote.getAddress() != null) {
+            joinedFrom.put(slot, remote.getAddress());
+        } else {
+            joinedFrom.remove(slot);
+        }
         if (seats == null || !codes.containsKey(slot)) {
             final StringBuilder code = new StringBuilder();
             for (int i = 0; i < CODE_LENGTH; i++) {
@@ -209,11 +218,27 @@ final class DraftTable {
     }
 
     private void refuse(final HttpExchange ex) throws IOException {
-        json(ex, 401, Map.of("error", "No seat has this code. The host sends each player theirs in the Forge lobby's chat."));
+        final String problem = ex.getRequestHeaders().getFirst("Authorization") == null
+                ? "The host cannot tell which seat this device has." : "No seat has this code.";
+        json(ex, 401, Map.of("error", problem + " The host sends each player theirs in the Forge lobby's chat."));
     }
 
     private synchronized Integer slotOf(final HttpExchange ex) {
         final String given = ex.getRequestHeaders().getFirst("Authorization");
+        if (given == null) {
+            // No code: the slot of the player who joined from this address, unless two slots did.
+            final InetAddress asks = ex.getRemoteAddress().getAddress();
+            Integer found = null;
+            for (final Map.Entry<Integer, InetAddress> e : joinedFrom.entrySet()) {
+                if (e.getValue().equals(asks)) {
+                    if (found != null) {
+                        return null;
+                    }
+                    found = e.getKey();
+                }
+            }
+            return found;
+        }
         for (final Map.Entry<Integer, String> e : codes.entrySet()) {
             if (given != null && MessageDigest.isEqual(given.getBytes(StandardCharsets.UTF_8), ("Bearer " + e.getValue()).getBytes(StandardCharsets.UTF_8))) {
                 return e.getKey();
