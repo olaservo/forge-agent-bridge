@@ -8,6 +8,8 @@ import static org.testng.Assert.assertThrows;
 import static org.testng.Assert.assertTrue;
 import static org.testng.Assert.expectThrows;
 
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -497,6 +499,27 @@ public class AgentDraftTableTest {
         table.start(Map.of(0, 1, 1, 0), List.of("Second", "First"));
         assertTrue(state(next, 200).get("started").getAsBoolean());
         assertEquals(act(left, "row 1", "1:1", 401).keySet(), Set.of("error"));
+    }
+
+    /** A browser on the device a player joined with needs no code, unless two players joined from its address. */
+    @Test(timeOut = 30_000)
+    public void aRequestWithNoCodeGetsTheSeatOfItsAddress() throws Exception {
+        table = DraftTable.open(TableDraft.Format.GRID, new GridDraft(cards(18)), CUBE, "Grid draft. Rules.", 0);
+        final InetAddress here = InetAddress.getByName("127.0.0.1");
+        final Page first = page(table.linkFor(0, new InetSocketAddress(here, 50_000)));
+        final Page second = page(table.linkFor(1, new InetSocketAddress(InetAddress.getByName("192.0.2.7"), 50_000)));
+        final HttpRequest bare = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + table.port() + "/state")).GET().build();
+        assertFalse(send(bare, 200).get("started").getAsBoolean());
+        table.start(Map.of(0, 0, 1, 1), List.of("First", "Second"));
+        assertEquals(send(bare, 200).get("you").getAsString(), "First");
+        assertEquals(state(second, 200).get("you").getAsString(), "Second");
+        assertEquals(state(new Page(first.base, "22222222"), 401).get("error").getAsString().substring(0, 7), "No seat", "a wrong code is not helped by the address");
+
+        table.linkFor(1, new InetSocketAddress(here, 50_001));
+        assertEquals(send(bare, 401).get("error").getAsString().substring(0, 15), "The host cannot");
+        assertEquals(state(first, 200).get("you").getAsString(), "First");
+        table.linkFor(1, null);
+        assertEquals(send(bare, 200).get("you").getAsString(), "First");
     }
 
     @Test
