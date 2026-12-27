@@ -110,9 +110,15 @@ public class CopilotHostTest {
         }
     }
 
+    private final List<String> timings = new java.util.concurrent.CopyOnWriteArrayList<>();
+
     private void host(final String copilotSeat) throws Exception {
         hostPort = RiggedMatch.freePort();
         host = new MatchHost(hostPort, 2, true);
+        host.promptLog = line -> {
+            timings.add(line);
+            System.out.println(line);
+        };
         host.startDelayMillis = RiggedMatch.START_DELAY_MILLIS;
         lobby = host.open();
         if (copilotSeat != null) {
@@ -524,6 +530,12 @@ public class CopilotHostTest {
         say("last copilot view lastReveal " + view.get("lastReveal") + " lastAnswer " + view.get("lastAnswer"));
         say("last copilot view opponent entry " + RiggedMatch.player(view, false));
         assertTrue(bothHidden > 0, "at least one check ran while no opponent card was public");
+        for (final int slot : List.of(0, 1)) {
+            assertTrue(timings.stream().anyMatch(line -> line.contains(" slot=" + slot + " ") && line.endsWith("kind=prompt")),
+                    "the host timed prompts for slot " + slot);
+        }
+        assertTrue(timings.stream().allMatch(line -> line.matches("MATCH_INPUT at=[0-9]+ slot=[01] turn=[1-9][0-9]* kind=(prompt|decision|end)")),
+                "only numeric seat and turn, timestamp and prompt kind are recorded");
         // the game log: the count, and the last lines as the seat's own client has them
         final int logCount = view.get("logCount").getAsInt();
         final JsonArray logLines = view.getAsJsonArray("log");
@@ -562,6 +574,7 @@ public class CopilotHostTest {
         watched.act("quit", null);
         opponent.act("quit", null);
         AgentGameTest.waitFor("the host ends the match", 30_000, () -> lobby.getHostedMatch() == null);
+        assertTrue(timings.stream().anyMatch(line -> line.endsWith("kind=end")), "the result ends the last wait");
         AgentGameTest.waitFor("the copilot stops watching after the match", 10_000, () -> !copilot.get("/copilot").get("watching").getAsBoolean());
         say("after the match " + copilot.get("/copilot"));
     }

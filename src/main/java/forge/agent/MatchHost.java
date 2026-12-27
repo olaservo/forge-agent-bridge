@@ -17,6 +17,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Consumer;
 
 import forge.ai.AiProfileUtil;
 import forge.card.CardEdition;
@@ -101,6 +102,8 @@ public final class MatchHost {
     int tables;
     /** How long the players have between the line that every seat is ready and the start. The host tests set a shorter one. */
     long startDelayMillis = 3000;
+    /** The launcher's two-seat timing log. Other hosts keep the stock GUI. */
+    Consumer<String> promptLog = Boolean.getBoolean("forge.agent.promptTiming") ? System.out::println : null;
     /** The event whose decks a match here takes: this host's own once it is over, or the one of {@code --event-id}. */
     volatile String deckEvent;
     /** The tables that are open, by number, and the port of each. */
@@ -1272,6 +1275,14 @@ public final class MatchHost {
             }
             if (copilot != null) {
                 copilot.install();
+            }
+            if (promptLog != null && seats == 2 && ai == 0) {
+                final RemoteClient first = server.getClientBySlotIndex(0);
+                final RemoteClient second = server.getClientBySlotIndex(1);
+                if (first != null && second != null) {
+                    PromptGui.install(first, promptLog);
+                    PromptGui.install(second, promptLog);
+                }
             }
             final Runnable start = lobby.startGame();
             if (start == null) {
