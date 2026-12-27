@@ -126,8 +126,10 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
     private final Object draftLock = new Object();
     /** Held around Forge's network event decks, which a bridge reads and writes from more than one thread. */
     static final Object EVENT_DECKS = new Object();
-    /** The deck last sent to the host for our slot. The host does not send a seat's deck back. */
+    /** The deck this seat sent for its slot. */
     private volatile Deck lobbyDeck;
+    /** Check the first assigned lobby slot after a socket break, even if Forge already confirmed it. Under draftLock. */
+    private boolean checkRejoinedSlot;
     final List<String> picks = new CopyOnWriteArrayList<>();
     final List<String> autoPicks = new CopyOnWriteArrayList<>();
     /**
@@ -335,6 +337,7 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
         eventNotice = null;
         leaveTable();
         synchronized (draftLock) {
+            checkRejoinedSlot = false;
             // A new client knows nothing of a draft this one was in. A seat it takes back can be sent a pack before
             // the lobby says which event it is, and the picks then listed would pass for picks of that draft. A
             // pool stays: its deck can still be built for a match in a lobby the seat comes back to.
@@ -544,10 +547,7 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
             // With no draft or match running the host frees the slot of a player who drops, and one who comes back
             // joins as a new player. Forge says so for every slot but the first, MatchHost to each who joins: what
             // its event is, and in a lobby with no event the Forge build it runs.
-            if (endReconnect()) {
-                // The slot it was sent to is gone.
-                lobbyDeck = null;
-            }
+            endReconnect();
         }
         changed();
     }
@@ -581,22 +581,29 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
      * Ends the reconnect of Forge's client outside a game. The client ends one when the host sends the game's view
      * (GameClientHandler), which a host with no game running does not send. So in Forge 2.0.16 the client asks for
      * its seat again 5 s after the host gave it back, is refused, and loses the seat. The host's word that the seat
-     * is back, or a pack, is the answer the client waits for. True when a reconnect was under way and has ended.
+     * is back, or a pack, is the answer the client waits for. Newer clients also confirm a lobby assignment.
      */
-    private boolean endReconnect() {
+    private void endReconnect() {
         final FGameClient c = client;
         if (c == null || c.getReconnectState() != FGameClient.ReconnectState.RECONNECTING) {
-            return false;
+            return;
         }
         try {
-            final Method resumed = FGameClient.class.getDeclaredMethod("onResumeResponseReceived");
-            resumed.setAccessible(true);
-            resumed.invoke(c);
-            return true;
+            confirmSeatMethod().invoke(c);
         } catch (final ReflectiveOperationException | RuntimeException e) {
             System.err.println("[agent] could not end the reconnect: " + e);
-            return false;
         }
+    }
+
+    private static Method confirmSeatMethod() throws NoSuchMethodException {
+        Method method;
+        try {
+            method = FGameClient.class.getDeclaredMethod("onSeatConfirmed");
+        } catch (final NoSuchMethodException older) {
+            method = FGameClient.class.getDeclaredMethod("onResumeResponseReceived");
+        }
+        method.setAccessible(true);
+        return method;
     }
 
     @Override
@@ -606,6 +613,14 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
         lobby.setLocalPlayer(slot);
         lobby.setData(state);
         synchronized (draftLock) {
+            // A fresh slot has lost the submitted deck. A retained slot in a running match keeps it.
+            // Lobby confirmation can precede the chat notice, and ordinary updates can race a new submission.
+            if (checkRejoinedSlot && slot >= 0 && slot < lobby.getNumberOfSlots()) {
+                checkRejoinedSlot = false;
+                if (lobby.getSlot(slot).getDeck() == null && !lobby.getSlot(slot).isReady()) {
+                    lobbyDeck = null;
+                }
+            }
             // A pool is kept for the lobby of its event. Another event has a pool of its own to come.
             final String eventId = lobbyEventId();
             if (draft.pool() != null && eventId != null && !eventId.equals(draft.poolEventId())) {
@@ -643,6 +658,7 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
                 if (c == null || c.getReconnectState() != FGameClient.ReconnectState.RECONNECTING) {
                     return;
                 }
+                checkRejoinedSlot = lobbyDeck != null;
                 away = draft.pool() != null && (drafting == null || drafting.equals(draft.poolEventId())) ? null
                         : drafting != null ? drafting : draft.packNumber() > 0 ? draftEventId : null;
                 draft = draft.picked();
@@ -699,7 +715,10 @@ final class AgentSession implements ILobbyListener, IDraftEventHandler {
 
     void setDeck(final Deck deck) {
         requireClient().send(UpdateLobbyPlayerEvent.deckUpdate(deck));
-        lobbyDeck = deck;
+        synchronized (draftLock) {
+            checkRejoinedSlot = false;
+            lobbyDeck = deck;
+        }
         changed();
     }
 

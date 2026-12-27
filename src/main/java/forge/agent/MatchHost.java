@@ -801,6 +801,9 @@ public final class MatchHost {
             final RemoteClient client = server.getClientBySlotIndex(i);
             if (client != null && undelivered.remove(i, missed)) {
                 client.send(new ReceiveEventPoolEvent(lobby.getCurrentEvent().getEventId(), missed.pool()));
+                if (table != null) {
+                    table.lobbyStatus(i, port, DraftTable.LobbyStatus.SENT);
+                }
                 say(missed.name() + " is back and was sent the pool from the draft.");
             }
         }
@@ -1153,11 +1156,13 @@ public final class MatchHost {
         if (copilot != null) {
             copilot.watchTable(table);
         }
+        updateTableConnections();
         table.start(seatOfSlot, List.of(names));
         sendLobby();
         say("The draft has started. Seat 1 is " + names[0] + " and seat 2 is " + names[1] + ". Draft on the web page whose address the host sent you here.");
         while (!stopped && !table.over()) {
             tellJoiners();
+            updateTableConnections();
             Thread.sleep(POLL_MILLIS);
         }
         final long until = System.currentTimeMillis() + event.grace * 1000L;
@@ -1167,6 +1172,7 @@ public final class MatchHost {
                 waiting = true;
                 say("The last card is drafted. The pools go out when both players are connected to this lobby, or in " + event.grace + " seconds.");
             }
+            updateTableConnections();
             // A bridge that comes back takes the event's notice as the sign that it is seated.
             tellJoiners();
             Thread.sleep(POLL_MILLIS);
@@ -1183,7 +1189,9 @@ public final class MatchHost {
             final RemoteClient client = server.getClientBySlotIndex(slot);
             if (client != null) {
                 client.send(new ReceiveEventPoolEvent(e.getEventId(), pool));
+                table.lobbyStatus(slot, port, DraftTable.LobbyStatus.SENT);
             } else {
+                table.lobbyStatus(slot, port, DraftTable.LobbyStatus.MISSED);
                 // With the lobby listener, as in poolWentToNobody.
                 synchronized (undelivered) {
                     if (lobby.getSlot(slot).getType() == LobbySlotType.REMOTE) {
@@ -1195,6 +1203,14 @@ public final class MatchHost {
         }
         // As after a draft in Forge: from here a player who leaves frees the slot.
         poolsAreOut(e);
+    }
+
+    /** A browser can still draft when the OS has suspended the player's Forge connection. */
+    private void updateTableConnections() {
+        for (int i = 0; i < lobby.getNumberOfSlots(); i++) {
+            table.lobbyStatus(i, port, server.getClientBySlotIndex(i) == null
+                    ? DraftTable.LobbyStatus.AWAY : DraftTable.LobbyStatus.CONNECTED);
+        }
     }
 
     /** Whether a slot is a player's and no client is in it. */

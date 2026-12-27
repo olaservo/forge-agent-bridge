@@ -206,6 +206,7 @@ public class AgentHostedMatchTest {
         st = seat.get("/status");
         assertEquals(reconnectState(seat), "CONNECTED", st.toString());
         assertEquals(st.getAsJsonObject("lobby").get("mySlot").getAsInt(), 0, st.toString());
+        assertFalse(st.getAsJsonObject("lobby").has("myDeck"), "a replacement slot has no submitted deck: " + st);
         assertEquals(lobby.getSlot(0).getName(), "LoneBot");
         assertEquals(lobby.getSlot(1).getType(), LobbySlotType.OPEN, "the seat holds one slot");
         assertTrue(FServerManager.getInstance().getClientBySlotIndex(0) != null);
@@ -247,6 +248,7 @@ public class AgentHostedMatchTest {
             final JsonObject g = first.get("/game");
             return g.get("inGame").getAsBoolean() && RiggedMatch.me(g).getAsJsonArray("hand").size() == 7;
         });
+        assertTrue(first.get("/status").getAsJsonObject("lobby").has("myDeck"), "a live match still owns the deck");
         endMatch(first, second);
     }
 
