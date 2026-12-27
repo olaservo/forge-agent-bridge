@@ -23,7 +23,7 @@ The host sets an AI slot up as Forge's desktop lobby does: the slot's type is AI
 
 ## Two-player prompt timing
 
-The launcher runs the host with `-Dforge.agent.promptTiming=true`. In a two-seat match with two remote clients it prints `MATCH_INPUT` lines when sending a prompt, a blocking choice or the game outcome. Each line contains an epoch timestamp in milliseconds, slot number, turn and kind. The timing stream carries no prompt text, answers or cards. It starts once turns begin and excludes the waiting screen. The host cannot see when a tablet paints the screen.
+The launcher runs the host with `-Dforge.agent.promptTiming=true`. In a two-seat match with two remote clients it prints `MATCH_INPUT` lines when sending a prompt, a blocking choice or the game outcome. Each line contains an epoch timestamp in milliseconds, slot number, turn and kind. The timing stream carries no prompt text, answers or cards. It starts once turns begin and excludes the waiting screen. The host cannot see when a tablet paints the screen. If a requested copilot could not identify its seat, the host leaves both remote interfaces unchanged and skips timing.
 
 ## Draft and sealed events
 

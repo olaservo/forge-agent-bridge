@@ -1279,7 +1279,9 @@ public final class MatchHost {
             if (promptLog != null && seats == 2 && ai == 0) {
                 final RemoteClient first = server.getClientBySlotIndex(0);
                 final RemoteClient second = server.getClientBySlotIndex(1);
-                if (first != null && second != null) {
+                // When the requested copilot couldn't choose a seat, leave both GUIs untouched.
+                if (first != null && second != null && (copilot == null
+                        || first.getGui() instanceof CopilotGui || second.getGui() instanceof CopilotGui)) {
                     PromptGui.install(first, promptLog);
                     PromptGui.install(second, promptLog);
                 }
