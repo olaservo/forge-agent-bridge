@@ -752,8 +752,23 @@ public class AgentDraftTableTest {
         ready(b);
         AgentGameTest.waitFor("the draft starts", 20_000, () -> state(pages.get(0), 200).get("started").getAsBoolean());
         draft(pages, 4);
+        final JsonObject before = state(pages.get(0), 200);
+        assertEquals(before.get("lobbyStatus").getAsString(), "CONNECTED");
+        assertEquals(before.get("lobbyPort").getAsInt(), hostPort);
         bridges.get(0).stop();
-        draft(pages, 32);
+        AgentGameTest.waitFor("the browser sees Forge leave", 10_000,
+                () -> state(pages.get(0), 200).get("lobbyStatus").getAsString().equals("AWAY"));
+        assertEquals(state(pages.get(0), 200).get("at"), before.get("at"), "the move is still good");
+        assertEquals(state(pages.get(1), 200).get("lobbyStatus").getAsString(), "CONNECTED");
+        draft(pages, 2);
+        final BridgeHttp brieflyBack = sit("SeventhBot");
+        assertEquals(pageOf(brieflyBack), pages.get(0));
+        AgentGameTest.waitFor("the browser sees Forge return", 10_000,
+                () -> state(pages.get(0), 200).get("lobbyStatus").getAsString().equals("CONNECTED"));
+        bridges.get(2).stop();
+        AgentGameTest.waitFor("the browser sees the second drop", 10_000,
+                () -> state(pages.get(0), 200).get("lobbyStatus").getAsString().equals("AWAY"));
+        draft(pages, 30);
         AgentGameTest.waitFor("the host waits with the pools", 10_000, () -> chat(b).contains("The last card is drafted"));
         assertFalse(b.get("/draft/pool").get("poolReceived").getAsBoolean());
         final BridgeHttp back = sit("SeventhBot");
@@ -762,6 +777,9 @@ public class AgentDraftTableTest {
             AgentGameTest.waitFor("the pool arrives", 20_000, () -> seat.get("/draft/pool").get("poolReceived").getAsBoolean());
         }
         assertEquals(sorted(back.get("/draft/pool").getAsJsonArray("cards")), sorted(state(pages.get(0), 200).getAsJsonArray("pool")));
+        for (final Page page : pages) {
+            assertEquals(state(page, 200).get("lobbyStatus").getAsString(), "SENT");
+        }
     }
 
     @Test

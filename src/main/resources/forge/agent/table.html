@@ -14,7 +14,8 @@
   .dim { color: var(--dim); }
   #turn { font-weight: 600; }
   #turn.mine { color: var(--accent); }
-  #problem { color: #ff9c8f; }
+  #problem, #reconnect { color: #ffb99a; }
+  #reconnect:not(:empty) { flex-basis: 100%; }
   main { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 16px; padding: 12px 16px; align-items: start; }
   #prompt { margin: 0 0 10px; }
   /* A card is 5 wide by 7 high. */
@@ -75,6 +76,7 @@
   <h1 id="title">Draft table</h1>
   <span id="turn" role="status"></span>
   <span id="where" class="dim"></span>
+  <span id="reconnect" role="status"></span>
   <span id="problem" role="alert"></span>
 </header>
 <div id="message" hidden>
@@ -116,6 +118,7 @@ let line = null;
 let selected = new Map();
 let sending = false;
 let run = 0;
+let poll;
 
 // ---- Pictures, from Scryfall by card name, in one request for all the names the page has not asked for ----
 
@@ -460,7 +463,18 @@ function draw() {
   $("turn").textContent = state.over ? "The draft is over" : state.yourTurn ? "Your turn" : "Waiting for " + state.opponent;
   $("turn").className = state.yourTurn ? "mine" : "";
   document.title = state.over ? "Draft over" : state.yourTurn ? "Your turn, " + state.progress : "Draft table";
-  $("where").textContent = state.over ? "Build your deck in Forge, from the pool it opens for you." : state.progress;
+  $("where").textContent = state.progress;
+  $("reconnect").textContent = "";
+  if (state.lobbyStatus === "AWAY") {
+    const join = "Open Forge and rejoin " + location.hostname + ":" + state.lobbyPort + " as " + state.you + ".";
+    $("reconnect").textContent = state.over ? "Return now to receive your pool. " + join
+      : "Forge disconnected. You can keep drafting here. " + join + " Keep Forge visible in split screen if possible.";
+    if (state.over) $("where").textContent = "Waiting for the lobby.";
+  } else if (state.over) {
+    $("where").textContent = state.lobbyStatus === "MISSED" ? "Your pool could not be sent. Check the Forge lobby with the host."
+      : state.lobbyStatus === "CONNECTED" ? "Return to Forge. Pools go out when both players are connected or the wait ends."
+      : "Build your deck in Forge, from the pool it opens for you.";
+  }
   $("message").hidden = true;
   $("main").hidden = false;
   $("main").className = state.over ? "over" : "";
@@ -492,12 +506,20 @@ function show(next) {
 const ENTER = "Enter the code at the end of the address the host sent you in the Forge lobby's chat.";
 const headers = () => (code ? { Authorization: "Bearer " + code } : {});
 
-async function follow() {
+async function follow(resume = false) {
   const mine = ++run;
-  state = null;
+  poll?.abort();
+  if (!resume) {
+    state = null;
+    $("reconnect").textContent = "";
+  }
   while (mine === run) {
+    const request = poll = new AbortController();
+    const timeout = setTimeout(() => request.abort(), 35000);
     try {
-      const res = await fetch("/state" + (state ? "?after=" + state.revision : ""), { headers: headers() });
+      const after = state && !resume ? "?after=" + state.revision : "";
+      resume = false;
+      const res = await fetch("/state" + after, { headers: headers(), signal: request.signal, cache: "no-store" });
       const body = await res.json();
       if (mine !== run) return;
       if (res.status === 401) {
@@ -517,9 +539,16 @@ async function follow() {
       if (mine !== run) return;
       $("problem").textContent = "The host does not answer. Trying again.";
       await new Promise((done) => setTimeout(done, 2000));
+    } finally {
+      clearTimeout(timeout);
     }
   }
 }
+
+// A backgrounded tablet may have lost its long poll. Refresh without resending a pick.
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && state && !$("main").hidden) follow(true);
+});
 
 async function send(move) {
   if (sending) return;

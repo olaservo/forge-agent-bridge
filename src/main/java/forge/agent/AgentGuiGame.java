@@ -766,6 +766,11 @@ final class AgentGuiGame extends SeatGuiGame {
         changed();
     }
 
+    /** A reconnect can install the game before openView has restored the player and their hand. */
+    GameView snapshotView() {
+        return left ? null : getGameView();
+    }
+
     /** Forge's client reconnects on a new connection, and the host then sends the game again. */
     @Override
     public void onReconnectStateChanged(final FGameClient.ReconnectState state, final int attemptIndex, final int nextDelaySeconds) {

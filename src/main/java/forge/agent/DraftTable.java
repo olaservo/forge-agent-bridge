@@ -78,6 +78,10 @@ final class DraftTable {
     /** The seat each slot drafts in and the two names by seat, once the draft has started. */
     private Map<Integer, Integer> seats;
     private List<String> names;
+    /** The web page and Forge use separate connections. Only a player's own page gets that slot's status. */
+    enum LobbyStatus { CONNECTED, AWAY, SENT, MISSED }
+    private final Map<Integer, LobbyStatus> lobbyStatus = new HashMap<>();
+    private int lobbyPort;
     private long revision = 1;
     private boolean stopped;
 
@@ -170,6 +174,14 @@ final class DraftTable {
         seats = Map.copyOf(seatOfSlot);
         names = List.copyOf(namesBySeat);
         changed();
+    }
+
+    /** A connection change wakes long polls without changing the token for a pending move. */
+    synchronized void lobbyStatus(final int slot, final int port, final LobbyStatus status) {
+        lobbyPort = port;
+        if (lobbyStatus.put(slot, status) != status) {
+            changed();
+        }
     }
 
     synchronized boolean over() {
@@ -336,6 +348,10 @@ final class DraftTable {
         m.put("started", seat != null);
         if (seat != null) {
             m.put("over", draft.over());
+            if (lobbyStatus.containsKey(slot)) {
+                m.put("lobbyStatus", lobbyStatus.get(slot).name());
+                m.put("lobbyPort", lobbyPort);
+            }
             m.put("you", names.get(seat));
             m.put("opponent", names.get(1 - seat));
             m.put("at", draft.at(seat));

@@ -321,7 +321,7 @@ final class Snapshots {
      */
     static Map<String, Object> game(final AgentGuiGame gui, final String priorityPrefix, final AutoPass autoPass, final boolean full) {
         final Map<String, Object> m = new LinkedHashMap<>();
-        final GameView gv = gui.getGameView();
+        final GameView gv = gui.snapshotView();
         m.put("inGame", gv != null && !gui.gameFinished);
         m.put("finished", gui.gameFinished);
         final AgentGuiGame.Prompt prompt = gui.prompt;
