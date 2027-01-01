@@ -234,6 +234,10 @@ final class SequenceDraft extends BoosterDraft {
         return cube + ", " + variant.title;
     }
 
+    Variant variant() {
+        return variant;
+    }
+
     /** The cube the packs are dealt from. */
     String cube() {
         return cube;

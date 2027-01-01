@@ -154,6 +154,22 @@ public class AgentSequenceDraftTest {
                 final int packNumber = pack.get("packNumber").getAsInt();
                 final int packSize = pack.get("packSize").getAsInt();
                 final String card = pack.getAsJsonArray("pack").get(0).getAsJsonObject().get("name").getAsString();
+                if (packNumber <= 2) {
+                    // Watch both opening orders. A waiting seat must see neither the other seat's cards nor an action.
+                    final Map<String, Object> view = CopilotEvent.view(lobby, i, null);
+                    assertEquals(view.get("format"), variant.title);
+                    assertEquals(view.get("packNumber"), packNumber);
+                    assertEquals(view.get("packCount"), variant.packs);
+                    assertEquals(view.get("pickNumber"), pack.get("pickNumber").getAsInt());
+                    assertEquals(view.get("packSize"), packSize);
+                    assertEquals(view.get("picksCount"), kept.get(i).size());
+                    assertEquals(view.get("action"), "so".indexOf(steps.charAt(variant.packSize - packSize)) >= 0 ? "take" : "burn");
+                    assertFalse(view.get("rules").toString().isBlank());
+                    final Map<String, Object> waiting = CopilotEvent.view(lobby, 1 - i, null);
+                    assertEquals(waiting.get("action"), "wait");
+                    assertEquals(waiting.get("pack"), List.of());
+                    assertFalse(waiting.containsKey("pickNumber"));
+                }
                 final JsonObject answer = seats[i].post("/draft/pick", BridgeHttp.body("card", byName ? card : "0", "at", pack.get("at").getAsString()));
                 assertFalse(answer.has("stale"), "the pick is from the waiting pack: " + answer);
                 sent.add(new Sent(draftSeat[i], packNumber, packSize, card));

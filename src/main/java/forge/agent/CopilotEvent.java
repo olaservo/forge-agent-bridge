@@ -44,7 +44,7 @@ final class CopilotEvent {
             // Forge's draft host changes the packs holding its own lock (BoosterDraftHost.handlePick).
             synchronized (host) {
                 if (!host.isFinished()) {
-                    return drafting(draft.getAllPlayers().get(p.getSeatIndex()));
+                    return drafting(draft, draft.getAllPlayers().get(p.getSeatIndex()));
                 }
             }
         }
@@ -68,7 +68,7 @@ final class CopilotEvent {
     }
 
     /** Called holding the draft host's lock. */
-    private static Map<String, Object> drafting(final LimitedPlayer player) {
+    private static Map<String, Object> drafting(final BoosterDraft draft, final LimitedPlayer player) {
         final Map<String, Object> m = new LinkedHashMap<>();
         m.put("stage", "draft");
         // nextChoice only reads the pack in front of the seat, and sets the seat's pack number to that pack's,
@@ -81,6 +81,27 @@ final class CopilotEvent {
         }
         m.put("pack", cards);
         m.put("packSize", pack.size());
+        m.put("packNumber", draft.getRound());
+        m.put("packCount", draft.getNumRounds());
+        m.put("action", pack.isEmpty() ? "wait" : "take");
+        if (draft instanceof SequenceDraft sequence) {
+            final SequenceDraft.Variant variant = sequence.variant();
+            m.put("format", variant.title);
+            m.put("rules", switch (variant) {
+                case GLIMPSE -> "Alternate taking one and burning two, twice each. The opener takes one last card. Drop the rest.";
+                case ONE_TWO_ONE -> "The opener takes one, the other player takes two, then the opener takes the last card.";
+                case PANCAKE -> "The opener takes one. The other player takes two and burns two. The opener takes two. Drop the rest.";
+            } + " The opener alternates each pack. A burn removes a card from the draft.");
+            // As in SequenceDraft.keepsPackAfterPick, a burn advances the step without growing the pool.
+            if (!pack.isEmpty()) {
+                final int step = variant.packSize - pack.size();
+                m.put("pickNumber", step + 1); // The bridge exposes one-based pick numbers.
+                m.put("action", variant.burns(step) ? "burn" : "take");
+            }
+        } else {
+            m.put("format", "Booster Draft");
+            m.put("rules", "Take a card from the current pack. Wait for another pack when none is available.");
+        }
         m.put("packsWaiting", Math.max(0, player.getPackQueueSize() - 1));
         final CardPool picks = player.getDeck().getAllCardsInASinglePool();
         m.put("picks", counts(picks));
