@@ -621,6 +621,8 @@ public class AgentDraftTableTest {
     @Test(timeOut = 300_000)
     public void twoSeatsDraftAGridAndPlay() throws Exception {
         host(TableDraft.Format.GRID, 120);
+        host.copilot = new Copilot("FirstBot", 0, "test");
+        host.copilot.start(lobby);
         assertTrue(host.eventLine().matches("MATCH_HOST_EVENT format=draft id=\\w+ variant=grid product=Two-player draft, Grid: " + CUBE), host.eventLine());
         final BridgeHttp a = sit("FirstBot");
         final BridgeHttp b = sit("SecondBot");
@@ -633,10 +635,15 @@ public class AgentDraftTableTest {
         AgentGameTest.waitFor("the draft starts", 20_000, () -> state(pages.get(0), 200).get("started").getAsBoolean());
         AgentGameTest.waitFor("a seat reads that the draft is on", 10_000,
                 () -> "DRAFTING".equals(a.get("/status").getAsJsonObject("lobby").getAsJsonObject("event").get("phase").getAsString()));
+        assertEquals(host.copilot.view().get("stage"), "table");
         draft(pages, 36);
         for (final BridgeHttp seat : List.of(a, b)) {
             AgentGameTest.waitFor("the pool arrives", 20_000, () -> seat.get("/draft/pool").get("poolReceived").getAsBoolean());
         }
+        final Map<String, Object> build = host.copilot.view();
+        assertEquals(build.get("stage"), "deck");
+        assertEquals(build.get("poolCount"), state(pages.get(0), 200).getAsJsonArray("pool").size());
+        assertFalse(build.containsKey("main"), "unsubmitted edits stay in the client");
         // Each seat has in Forge what its own page shows.
         for (int i = 0; i < 2; i++) {
             final JsonObject pool = List.of(a, b).get(i).get("/draft/pool");
@@ -653,8 +660,22 @@ public class AgentDraftTableTest {
         for (final BridgeHttp seat : List.of(a, b)) {
             deck(seat);
             ready(seat);
+            if (seat == a) {
+                AgentGameTest.waitFor("the copilot sees the submitted deck", 20_000,
+                        () -> {
+                            final Map<String, Object> submitted = host.copilot.view();
+                            return Boolean.TRUE.equals(submitted.get("ready")) && (int) submitted.get("mainCount") >= 40;
+                        });
+            }
         }
         AgentGameTest.waitFor("the match starts", 60_000, () -> lobby.getHostedMatch() != null && lobby.getHostedMatch().getGame() != null);
+        AgentGameTest.waitFor("the copilot follows its seat into the match", 20_000,
+                () -> "match".equals(host.copilot.view().get("stage")));
+        final Map<String, Object> match = host.copilot.view();
+        assertEquals(match.get("seat"), "FirstBot");
+        assertEquals(match.get("watching"), true);
+        assertFalse(match.containsKey("table"));
+        assertFalse(match.containsKey("pool"));
     }
 
     /** An agent drafts through its bridge, which takes the table's address from the host's line. */

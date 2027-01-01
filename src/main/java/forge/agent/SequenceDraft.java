@@ -109,6 +109,16 @@ final class SequenceDraft extends BoosterDraft {
 
     private final Variant variant;
     private final String cube;
+    private String hostRules;
+
+    SequenceDraft withRules(final String text) {
+        hostRules = text;
+        return this;
+    }
+
+    String hostRules() {
+        return hostRules;
+    }
     private final Deque<DraftPack> packs = new ArrayDeque<>();
     private final int packCount;
     /** The colours each AI seat drafted for after its last pick that was not a burn. */
@@ -232,6 +242,10 @@ final class SequenceDraft extends BoosterDraft {
     @Override
     public String getProductName() {
         return cube + ", " + variant.title;
+    }
+
+    Variant variant() {
+        return variant;
     }
 
     /** The cube the packs are dealt from. */

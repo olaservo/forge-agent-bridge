@@ -10,11 +10,14 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 import org.testng.annotations.AfterClass;
 import org.testng.annotations.BeforeClass;
 import org.testng.annotations.Test;
 
+import com.google.common.eventbus.Subscribe;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 
@@ -239,6 +242,15 @@ public class AgentBestOfThreeTest {
     /** One seat concedes, and both seats and the host agree on the score. */
     private void concede(final BridgeHttp loser, final String winner, final int number, final int firstWins, final int secondWins,
             final boolean matchOver) throws Exception {
+        // Read the event Forge actually sends. Its constructor differs between supported builds.
+        final Game game = lobby.getHostedMatch().getGame();
+        final CompletableFuture<String> reported = new CompletableFuture<>();
+        game.subscribeToEvents(new Object() {
+            @Subscribe
+            public void outcome(final GameEventGameOutcome event) {
+                reported.complete(event.matchSummary());
+            }
+        });
         loser.post("/game/act", BridgeHttp.body("action", "concede", "id", null));
         for (final BridgeHttp seat : List.of(first, second)) {
             AgentGameTest.waitFor("game " + number + " ends on the concession", 30_000, () -> {
@@ -258,8 +270,7 @@ public class AgentBestOfThreeTest {
         }
         assertEquals(match.isMatchOver(), matchOver, "the host's match is over after game " + number);
         // The text the host sends with the result, which the bridge reads the score from and the game log shows.
-        final Game game = lobby.getHostedMatch().getGame();
-        final String summary = new GameEventGameOutcome(game.getOutcome(), match.getOutcomes()).matchSummary();
+        final String summary = reported.get(30, TimeUnit.SECONDS);
         assertEquals(Snapshots.wins(summary, game.getView()), Map.of(FIRST, firstWins, SECOND, secondWins), "the score read from \"" + summary + "\"");
         for (final BridgeHttp seat : List.of(first, second)) {
             assertTrue(seat.get("/game/log").getAsJsonArray("log").toString().contains(summary.trim()), "a seat's game log has \"" + summary + "\"");
