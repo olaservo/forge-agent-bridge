@@ -131,6 +131,7 @@ public class AgentSequenceDraftTest {
     private void drafts(final SequenceDraft.Variant variant, final SequenceDraft draft, final boolean byName) throws Exception {
         final BridgeHttp[] seats = {seat(), seat()};
         openLobby(seats, variant.name());
+        draft.withRules("Use the agreed cube restrictions.");
 
         final String steps = STEPS.get(variant);
         assertEquals(draft.getNumRounds(), variant.packs);
@@ -164,7 +165,7 @@ public class AgentSequenceDraftTest {
                     assertEquals(view.get("packSize"), packSize);
                     assertEquals(view.get("picksCount"), kept.get(i).size());
                     assertEquals(view.get("action"), "so".indexOf(steps.charAt(variant.packSize - packSize)) >= 0 ? "take" : "burn");
-                    assertFalse(view.get("rules").toString().isBlank());
+                    assertTrue(view.get("rules").toString().startsWith("Use the agreed cube restrictions."));
                     final Map<String, Object> waiting = CopilotEvent.view(lobby, 1 - i, null);
                     assertEquals(waiting.get("action"), "wait");
                     assertEquals(waiting.get("pack"), List.of());

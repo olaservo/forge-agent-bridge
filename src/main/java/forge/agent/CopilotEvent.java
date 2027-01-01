@@ -87,7 +87,8 @@ final class CopilotEvent {
         if (draft instanceof SequenceDraft sequence) {
             final SequenceDraft.Variant variant = sequence.variant();
             m.put("format", variant.title);
-            m.put("rules", switch (variant) {
+            final String host = sequence.hostRules() == null ? "" : sequence.hostRules() + " ";
+            m.put("rules", host + switch (variant) {
                 case GLIMPSE -> "Alternate taking one and burning two, twice each. The opener takes one last card. Drop the rest.";
                 case ONE_TWO_ONE -> "The opener takes one, the other player takes two, then the opener takes the last card.";
                 case PANCAKE -> "The opener takes one. The other player takes two and burns two. The opener takes two. Drop the rest.";
@@ -100,7 +101,12 @@ final class CopilotEvent {
             }
         } else {
             m.put("format", "Booster Draft");
-            m.put("rules", "Take a card from the current pack. Wait for another pack when none is available.");
+            final String picks = switch (ForgeDraft.defaultPicks(draft, draft.getPodSize())) {
+                case ALWAYS -> "Take two cards per pack when available, one at a time.";
+                case FIRST_PICK -> "Take two cards on the first pick of each round when available, then one per pack.";
+                default -> "Take one card per pack.";
+            };
+            m.put("rules", picks + " Wait for another pack when none is available.");
         }
         m.put("packsWaiting", Math.max(0, player.getPackQueueSize() - 1));
         final CardPool picks = player.getDeck().getAllCardsInASinglePool();

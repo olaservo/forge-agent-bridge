@@ -556,7 +556,7 @@ public final class MatchHost {
     private BoosterDraft buildDraft() {
         if (event.variant != null) {
             // Dealt from the cube here, with two seats and its own rule for who picks.
-            return SequenceDraft.fromCube(event.variant, event.answers.get(0));
+            return SequenceDraft.fromCube(event.variant, event.answers.get(0)).withRules(event.rulesLine());
         }
         final BoosterDraft draft = BoosterDraft.createDraftForNetwork(event.poolType());
         if (draft == null) {

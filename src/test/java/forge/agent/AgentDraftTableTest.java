@@ -662,8 +662,10 @@ public class AgentDraftTableTest {
             ready(seat);
             if (seat == a) {
                 AgentGameTest.waitFor("the copilot sees the submitted deck", 20_000,
-                        () -> Boolean.TRUE.equals(host.copilot.view().get("ready")));
-                assertTrue((int) host.copilot.view().get("mainCount") >= 40);
+                        () -> {
+                            final Map<String, Object> submitted = host.copilot.view();
+                            return Boolean.TRUE.equals(submitted.get("ready")) && (int) submitted.get("mainCount") >= 40;
+                        });
             }
         }
         AgentGameTest.waitFor("the match starts", 60_000, () -> lobby.getHostedMatch() != null && lobby.getHostedMatch().getGame() != null);
